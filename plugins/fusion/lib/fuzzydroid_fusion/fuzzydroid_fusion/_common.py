@@ -125,8 +125,8 @@ def _toml_reader():
             return tomli
         except ImportError:
             raise SystemExit(
-                "this tooling needs Python 3.11+ (tomllib). Run it via the plugin's "
-                "slash commands (/setup, /doctor), which use "
+                "this tooling needs Python 3.11+ (tomllib). Run it through the plugin's "
+                "setup or doctor workflow (ask the plugin's skill), which uses "
                 "`uv run --python 3.11` — not the system python."
             ) from None
 

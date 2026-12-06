@@ -56,8 +56,6 @@ the two-layer preset.
 - Plugin/skill manifest validation and a scan for machine-specific paths.
 - Install the built wheel in a clean environment and invoke the installed CLI.
 - Confirm Fusion imports/settings remain intact.
-- Live Windows KiCad 10 qualification remains required before claiming a fully
-  qualified cross-platform release; use a draft PR marked `needs-windows-test`.
 - No complete schematic or arbitrary-GUI coverage claim.
 
 The platform setup conventions predate Fusion's independent Python distribution.

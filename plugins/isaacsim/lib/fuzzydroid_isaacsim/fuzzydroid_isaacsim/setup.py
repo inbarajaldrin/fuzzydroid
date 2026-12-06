@@ -1,7 +1,7 @@
-"""Recorder for /isaacsim:setup — non-interactive by design.
+"""Recorder for isaacsim setup workflow — non-interactive by design.
 
-The setup COMMAND (commands/setup.md) owns the interactive flow: it delegates
-the install itself to live upstream docs (NVIDIA / isaac-viewer-macos /
+The setup COMMAND (skills/isaacsim/references/workflows/setup.md) owns the interactive flow: it delegates
+the install itself to live upstream docs (NVIDIA / isaac-connect /
 omni-kit-mcp), runs detect.py, presents the inventory, and asks the user the
 ask-once questions. This module is the final, idempotent step: it validates
 the confirmed answers, optionally performs the persistent ROS bridge enable,
@@ -101,7 +101,7 @@ def main() -> int:
     parser.add_argument("--isaac-ctl", help="path to isaac-ctl if installed on this box")
     parser.add_argument("--bind-host", help="Linux: bridge bind address recorded for remote access "
                         "(localhost is the default; a tailnet IP exposes run_python — trusted networks only)")
-    parser.add_argument("--viewer-app", help="macOS: path to the installed Isaac Viewer.app")
+    parser.add_argument("--viewer-app", help="macOS: path to the installed Isaac Connect.app")
     parser.add_argument("--operate-client", help="macOS: path where kit_mcp's client.py was dropped to drive a remote sim")
     parser.add_argument("--sim-box-host", help="macOS: hostname / tailnet name of the Linux sim box this Mac operates")
     parser.add_argument("--sim-box-port", type=int, help="macOS: pinned bridge port on the sim box (optional; omit to auto-discover via --list-bridges)")
@@ -121,12 +121,12 @@ def main() -> int:
     if not c.is_uv_available():
         print("uv is not installed. Install it first:\n"
               "  curl -LsSf https://astral.sh/uv/install.sh | sh\n"
-              "Then re-run /isaacsim:setup.")
+              "Then re-run isaacsim setup workflow.")
         return 1
 
     plugin_root = (os.environ.get("CLAUDE_PLUGIN_ROOT") or os.environ.get("PLUGIN_ROOT"))
     if not plugin_root:
-        print("CLAUDE_PLUGIN_ROOT is not set — run this via /isaacsim:setup, not directly.")
+        print("CLAUDE_PLUGIN_ROOT is not set — run this via isaacsim setup workflow, not directly.")
         return 1
     package_path = Path(plugin_root) / "lib" / "fuzzydroid_isaacsim"
 
@@ -135,11 +135,11 @@ def main() -> int:
     facts: dict = {}
     isaac_root: Path | None = None
     if args.variant == "viewer":
-        viewer = Path(args.viewer_app or "/Applications/Isaac Viewer.app")
+        viewer = Path(args.viewer_app or "/Applications/Isaac Connect.app")
         if not viewer.exists():
             raise SystemExit(
                 f"viewer app not found at {viewer} — install it first by following "
-                "the isaac-viewer-macos README, then re-run with --viewer-app.")
+                "the isaac-connect README, then re-run with --viewer-app.")
         facts["viewer_app"] = str(viewer)
         # optional: this Mac also DRIVES a remote sim via a local reference client
         if args.operate_client:
@@ -232,7 +232,7 @@ def main() -> int:
     }
     c.save_state(PLUGIN_NAME, state)
     print(f"state written: {c.state_file(PLUGIN_NAME)}")
-    print("run /isaacsim:doctor to verify.")
+    print("run isaacsim doctor workflow to verify.")
     return 0
 
 

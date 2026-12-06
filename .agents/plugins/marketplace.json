@@ -29,10 +29,10 @@
       "category": "Developer Tools"
     },
     {
-      "name": "robodocs",
+      "name": "robo-docs",
       "source": {
         "source": "local",
-        "path": "./plugins/robodocs"
+        "path": "./plugins/robo-docs"
       },
       "policy": {
         "installation": "AVAILABLE",

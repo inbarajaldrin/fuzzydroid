@@ -2,7 +2,7 @@
 
 Linux: records the chosen Isaac Sim install (pip / binary / source) and its
 omni.kit.mcp bridge registration, with an optional persistent ROS 2 bridge
-enable. macOS: records the Isaac Viewer app install. All install knowledge
+enable. macOS: records the Isaac Connect app install. All install knowledge
 lives in the upstream repos' live docs — this package only detects, records,
 and verifies.
 """

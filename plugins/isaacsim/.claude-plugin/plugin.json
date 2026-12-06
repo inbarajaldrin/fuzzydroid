@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "isaacsim",
-  "description": "NVIDIA Isaac Sim setup and health for robotics workstations - detects existing installs (pip/binary/source), registers the omni.kit.mcp bridge, persistently enables the ROS 2 bridge, and installs the native Isaac Viewer streaming app on macOS",
+  "description": "NVIDIA Isaac Sim setup and health for robotics workstations - detects existing installs (pip/binary/source), registers the omni.kit.mcp bridge, persistently enables the ROS 2 bridge, and installs the native Isaac Connect streaming app on macOS",
   "author": {
     "name": "Aldrin Inbaraj"
   },

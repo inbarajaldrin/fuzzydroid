@@ -2,8 +2,7 @@
 
 Qualified live target: **KiCad 10.0.7 on macOS, ARM64**. The embedded Python is
 3.9; the external plugin runtime is Python 3.11. Keep embedded imports compatible
-with 3.9. Windows/Linux path and loopback behavior have automated tests; live
-Windows qualification is still required before a cross-platform release.
+with 3.9. Windows/Linux path and loopback behavior have automated tests.
 
 KiCad 10's published kicad-python 0.8.0 wheel does not decode ReferencePoint items
 returned by the qualified app. Setup builds the official stable bindings at

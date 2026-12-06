@@ -20,8 +20,59 @@ from pathlib import Path
 from sync_plugins import ROOT, generated_files
 
 
+# Collection plugins expose several peer skills, each opening one source, and no
+# umbrella skill named after the plugin. Every other plugin exposes exactly one skill.
+COLLECTIONS = {"robo-docs"}
+
+
+def check_links(name: str, skill: Path, directory: Path) -> list[str]:
+    errors = []
+    for target in re.findall(r"\[[^\]]+\]\(([^)]+)\)", skill.read_text()):
+        if re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:", target) or target.startswith("#"):
+            continue
+        path = (skill.parent / target.split("#", 1)[0]).resolve()
+        if not path.is_relative_to(directory.resolve()) or not path.is_file():
+            errors.append(f"{name}: missing or external internal reference: {target}")
+    return errors
+
+
+def check_plugin_layout(name: str, directory: Path, collections: set[str] = COLLECTIONS) -> list[str]:
+    """Keep host discovery to the declared entry points and verify their local links."""
+    errors = []
+    actual = set(directory.rglob("SKILL.md"))
+    if any((directory / "commands").rglob("*.md")):
+        errors.append(
+            f"{name}: commands/ exposes extra Claude entry points; use internal workflows"
+        )
+    if name in collections:
+        if not actual:
+            errors.append(f"{name}: a collection plugin needs at least one skill")
+        for skill in sorted(actual):
+            if skill.parent.parent != directory / "skills":
+                errors.append(f"{name}: nested skill {skill.relative_to(directory)}")
+                continue
+            if not re.search(rf"^name: {re.escape(skill.parent.name)}$", skill.read_text(), re.MULTILINE):
+                errors.append(f"{name}: {skill.relative_to(directory)} name must match its folder")
+            errors.extend(check_links(name, skill, directory))
+        return errors
+    main = directory / "skills" / name / "SKILL.md"
+    if actual != {main}:
+        errors.append(
+            f"{name}: expected only skills/{name}/SKILL.md; found "
+            + ", ".join(str(p.relative_to(directory)) for p in sorted(actual))
+        )
+    if main.is_file():
+        if not re.search(rf"^name: {re.escape(name)}$", main.read_text(), re.MULTILINE):
+            errors.append(f"{name}: main skill name must match the plugin")
+        errors.extend(check_links(name, main, directory))
+    return errors
+
+
 def check_files() -> list[str]:
     errors = []
+    catalog = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())
+    for entry in catalog["plugins"]:
+        errors.extend(check_plugin_layout(entry["name"], ROOT / entry["source"]))
     for path, expected in generated_files().items():
         if not path.is_file() or path.read_text() != expected:
             errors.append(f"{path.relative_to(ROOT)}: run tools/sync_plugins.py")
@@ -130,10 +181,7 @@ def check_codex() -> None:
                     {"marketplacePath": marketplace["path"], "pluginName": name},
                 )["plugin"]
                 directory = ROOT / entry["source"]
-                expected = {
-                    f"{name}:{p.parent.name}"
-                    for p in (directory / "skills").glob("*/SKILL.md")
-                }
+                expected = {f"{name}:{skill.parent.name}" for skill in (directory / "skills").glob("*/SKILL.md")}
                 actual = {s["name"] for s in plugin["skills"]}
                 if actual != expected:
                     raise RuntimeError(

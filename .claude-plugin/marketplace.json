@@ -5,8 +5,7 @@
     "name": "Aldrin Inbaraj"
   },
   "metadata": {
-    "description": "Robotics-developer plugins for Claude Code",
-    "version": "0.2.0"
+    "description": "Robotics-developer plugins for Claude Code and Codex"
   },
   "plugins": [
     {
@@ -31,7 +30,7 @@
     {
       "name": "kicad",
       "source": "./plugins/kicad",
-      "description": "Live KiCad PCB automation through official IPC and an embedded main-thread bridge; shared CLI, MCP and native tool panel.",
+      "description": "Control the running KiCad PCB Editor\u2014inspect and edit boards, load footprints and 3D models, and export designs.",
       "author": {
         "name": "Aldrin Inbaraj"
       },
@@ -47,8 +46,8 @@
       ]
     },
     {
-      "name": "robodocs",
-      "source": "./plugins/robodocs",
+      "name": "robo-docs",
+      "source": "./plugins/robo-docs",
       "description": "Live-fetched documentation skills for the robotics stack \u2014 HuggingFace LeRobot, the NVIDIA Physical-AI suite (Isaac Sim/Lab/ROS, GR00T, Cosmos, Warp, Omniverse, OpenUSD, NGC Catalog, Developer Forums), and the MuJoCo ecosystem (MJX, MJWarp, Menagerie, Playground, MPC, dm_control)",
       "author": {
         "name": "Aldrin Inbaraj"
@@ -66,7 +65,7 @@
     {
       "name": "isaacsim",
       "source": "./plugins/isaacsim",
-      "description": "NVIDIA Isaac Sim setup and health for robotics workstations \u2014 detects existing installs (pip/binary/source), registers the omni.kit.mcp bridge, persistently enables the ROS 2 bridge, and installs the native Isaac Viewer streaming app on macOS",
+      "description": "NVIDIA Isaac Sim setup and health for robotics workstations \u2014 detects existing installs (pip/binary/source), registers the omni.kit.mcp bridge, persistently enables the ROS 2 bridge, and installs the native Isaac Connect streaming app on macOS",
       "author": {
         "name": "Aldrin Inbaraj"
       },
