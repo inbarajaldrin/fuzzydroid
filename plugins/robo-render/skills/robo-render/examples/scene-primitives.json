@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "title": "Fixture clearance",
+  "description": "The amber volume must remain unobstructed.",
+  "style": "warm",
+  "assets": [
+    {"id":"base","primitive":{"type":"box","size":[0.5,0.08,0.35]},"color":"#94a3b8","pose":{"position":[0,0.04,0]}},
+    {"id":"keepout","primitive":{"type":"cylinder","radius":0.1,"height":0.4},"color":"#f59e0b","opacity":0.32,"pose":{"position":[0,0.24,0]}},
+    {"id":"tool","primitive":{"type":"box","size":[0.07,0.25,0.07]},"color":"#2563eb","pose":{"position":[0.18,0.17,0]}}
+  ],
+  "highlights": [{"target":"tool","color":"#2563eb"}],
+  "labels": [{"target":"keepout","text":"Keep clear"},{"target":"tool","text":"Moving tool"}],
+  "layers": [{"id":"visual","label":"Scene geometry","visible":true}],
+  "views": [{"id":"overview","position":[0.85,0.65,0.85],"target":[0,0.18,0],"fov":38}]
+}

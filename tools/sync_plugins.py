@@ -32,6 +32,7 @@ def generated_files() -> dict[Path, str]:
                 "isaacsim": "Isaac Sim",
                 "isaaclab": "Isaac Lab",
                 "robo-docs": "Robo Docs",
+                "robo-render": "robo-render",
                 "kicad": "KiCad",
             }[entry["name"]],
             "shortDescription": manifest["description"]

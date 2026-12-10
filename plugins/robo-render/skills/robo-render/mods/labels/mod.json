@@ -1,0 +1,5 @@
+{
+  "name": "labels",
+  "api": 1,
+  "description": "Name tags with leader lines, stacked so they never overlap."
+}

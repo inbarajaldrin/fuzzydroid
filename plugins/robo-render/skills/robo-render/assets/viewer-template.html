@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <!--
+    References: https://github.com/mrdoob/three.js
+                https://github.com/gkjohnson/urdf-loaders
+                https://github.com/trimesh/cascadio/tree/main/extensions/TM_brep_faces
+    Third-party terms are copied under assets/licenses/.
+  -->
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+  <title>__ROBO_RENDER_TITLE__</title>
+  <link rel="icon" href="data:,">
+  <style>
+    /* Theme tokens. Style mods set these through rr.ui.theme; the values here are the fallback. */
+    :root {
+      color-scheme: light;
+      --bg:#ded7cc; --panel:#f8f5ef; --panel-raised:#fffdf8; --ink:#18212f;
+      --muted:#687383; --line:#c8c0b6; --line-strong:#a9a095;
+      --accent:#0f766e; --accent-soft:#d9eee9;
+      --warning: #b45309;
+      --danger: #b91c1c;
+      --shadow:0 14px 36px rgba(24,33,47,.15);
+    }
+    * { box-sizing:border-box; }
+    html,body { width:100%; height:100%; margin:0; overflow:hidden; }
+    body { background:var(--bg); color:var(--ink); font:14px/1.45 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    button,input,select { font:inherit; }
+    button { color:inherit; }
+    #robo-render-root { height:100%; }
+    #shell { height:100%; display:grid; grid-template-rows:52px minmax(0,1fr) 30px; }
+    header { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:7px 14px; border-bottom:1px solid var(--line); background:var(--panel); z-index:10; }
+    .eyebrow { margin:0; color:var(--accent); font-size:9px; font-weight:850; letter-spacing:.14em; text-transform:uppercase; }
+    h1 { margin:1px 0 0; max-width:820px; font:750 clamp(15px,1.7vw,20px)/1.12 ui-sans-serif,system-ui,sans-serif; letter-spacing:-.015em; }
+    #subtitle { margin:2px 0 0; max-width:850px; color:var(--muted); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    #lens-badge { flex:none; padding:4px 9px; border:1px solid var(--line-strong); border-radius:999px; background:var(--accent-soft); color:var(--accent); font-size:9px; font-weight:850; letter-spacing:.1em; text-transform:uppercase; }
+    #workspace { min-height:0; display:grid; grid-template-columns:minmax(0,1fr) minmax(310px,370px); background:var(--bg); }
+    #controls { grid-column:2; min-height:0; overflow:auto; padding:13px 14px 22px; border-left:1px solid var(--line); background:var(--panel); scrollbar-color:var(--line-strong) transparent; }
+    .panel { padding:0 0 14px; margin:0 0 14px; border-bottom:1px solid var(--line); }
+    .panel:last-child { border:0; margin:0; }
+    .panel h2 { margin:0 0 8px; color:var(--muted); font-size:10px; font-weight:850; letter-spacing:.1em; text-transform:uppercase; }
+    .panel h3 { margin:10px 0 5px; font-size:12px; }
+    .empty { color:var(--muted); font-size:12px; }
+    .button-row { display:flex; flex-wrap:wrap; gap:6px; }
+    .button-row button,.play-button { appearance:none; border:1px solid var(--line-strong); border-radius:6px; background:var(--panel-raised); padding:5px 9px; cursor:pointer; transition:.14s ease; }
+    .button-row button:hover,.play-button:hover { border-color:var(--accent); color:var(--accent); background:var(--accent-soft); }
+    .toggle-row { display:flex; align-items:center; gap:8px; margin:7px 0; cursor:pointer; }
+    .toggle-row input { accent-color:var(--accent); }
+    .joint { display:grid; grid-template-columns:minmax(0,1fr) 54px; gap:4px 8px; align-items:center; margin:9px 0; }
+    .joint label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; }
+    .joint output { color:var(--muted); font:11px ui-monospace,SFMono-Regular,Menlo,monospace; text-align:right; }
+    .joint input { grid-column:1/-1; width:100%; accent-color:var(--accent); }
+    .part-list { display:grid; gap:5px; }
+    .part-button { display:grid; grid-template-columns:12px minmax(0,1fr); align-items:center; gap:8px; width:100%; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--panel-raised); color:var(--ink); cursor:pointer; text-align:left; transition:.12s ease; }
+    .part-button:hover,.part-button.hover { border-color:var(--accent); background:var(--accent-soft); }
+    .part-button.active { border-color:var(--accent); box-shadow:inset 3px 0 var(--accent); color:var(--accent); }
+    .part-swatch { width:10px; height:10px; border:1px solid rgba(255,255,255,.38); border-radius:2px; box-shadow:0 0 0 1px rgba(0,0,0,.16); }
+    .part-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:11px ui-monospace,SFMono-Regular,Menlo,monospace; }
+    .transport { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+    .play-button { min-width:68px; font-weight:750; }
+    .play-button[aria-pressed="true"] { border-color:var(--accent); background:var(--accent-soft); color:var(--accent); }
+    .play-button:disabled { cursor:not-allowed; opacity:.45; }
+    .time-readout { color:var(--muted); font:11px ui-monospace,SFMono-Regular,Menlo,monospace; font-variant-numeric:tabular-nums; }
+    .timeline { width:100%; margin:10px 0 5px; accent-color:var(--accent); }
+    .playback-options { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+    .toggle-row.compact { margin:0; font-size:11px; }
+    .speed-control { display:flex; align-items:center; gap:6px; color:var(--muted); font-size:11px; }
+    .speed-control select { padding:3px 6px; border:1px solid var(--line); border-radius:5px; background:var(--panel-raised); color:var(--ink); }
+    #viewport { position:relative; grid-column:1; grid-row:1; min-width:0; min-height:0; display:grid; gap:1px; background:var(--line); }
+    #viewport.compare { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .pane { position:relative; min-width:0; min-height:0; overflow:hidden; background:var(--stage, transparent); }
+    .pane canvas { display:block; width:100%; height:100%; touch-action:none; }
+    .pane-title { position:absolute; top:12px; left:12px; z-index:3; padding:5px 9px; border:1px solid var(--line-strong); border-radius:999px; background:color-mix(in srgb,var(--panel) 88%,transparent); backdrop-filter:blur(10px); font-size:11px; font-weight:750; box-shadow:0 4px 16px rgba(0,0,0,.16); }
+    .pane-status { position:absolute; right:12px; top:12px; z-index:3; max-width:min(360px,70%); padding:5px 9px; border:1px solid var(--line); border-radius:999px; background:color-mix(in srgb,var(--panel) 86%,transparent); color:var(--muted); font-size:10px; backdrop-filter:blur(10px); }
+    .pane-status[data-level] { cursor:pointer; color:var(--ink); }
+    .pane-status[data-level]::before { content:""; display:inline-block; width:6px; height:6px; margin-right:6px; border-radius:50%; vertical-align:1px; background:var(--warning); }
+    .pane-status[data-level="error"] { border-color:color-mix(in srgb,var(--danger) 60%,transparent); color:var(--danger); }
+    .pane-status[data-level="error"]::before { background:var(--danger); }
+    .pane-status[data-level]:hover,.pane-status[data-level]:focus-visible { border-color:var(--line-strong); outline:none; }
+    .pane-notices { position:absolute; right:12px; top:42px; z-index:8; width:min(340px,calc(100% - 24px)); max-height:min(320px,calc(100% - 56px)); overflow:auto; border:1px solid var(--line); border-radius:8px; background:var(--panel-raised); color:var(--ink); box-shadow:var(--shadow); font-size:11px; }
+    .pane-notices-head { position:sticky; top:0; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 6px 6px 10px; border-bottom:1px solid var(--line); background:var(--panel-raised); color:var(--muted); font-size:10px; font-weight:750; letter-spacing:.04em; }
+    .pane-notices-close { appearance:none; border:0; background:none; width:22px; height:22px; border-radius:5px; cursor:pointer; color:var(--muted); font-size:15px; line-height:1; }
+    .pane-notices-close:hover { background:var(--accent-soft); color:var(--ink); }
+    .pane-notices ul { list-style:none; margin:0; padding:4px 0; }
+    .notice { padding:6px 10px 6px 12px; border-left:3px solid var(--warning); margin:2px 0; }
+    .notice.error { border-left-color:var(--danger); }
+    .notice p { margin:0; }
+    .notice p.notice-code { margin-top:2px; color:var(--muted); font:10px ui-monospace,SFMono-Regular,Menlo,monospace; }
+    .viewer-fatal { position:absolute; inset:0; z-index:9; display:grid; place-items:center; padding:24px; background:var(--stage, var(--bg)); }
+    .viewer-fatal-card { max-width:460px; text-align:center; }
+    .viewer-fatal-title { margin:0 0 6px; font-weight:750; font-size:15px; }
+    .viewer-fatal-message { margin:0 0 8px; color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
+    .viewer-fatal-code { margin:0; color:var(--muted); font:10px ui-monospace,SFMono-Regular,Menlo,monospace; }
+    footer { display:flex; justify-content:space-between; align-items:center; gap:20px; padding:5px 14px; border-top:1px solid var(--line); color:var(--muted); background:var(--panel); font-size:10px; }
+    footer code { color:var(--accent); }
+    @media (max-width:780px) {
+      #shell { grid-template-rows:48px minmax(0,1fr); }
+      header { padding:6px 10px; }
+      #subtitle { display:none; }
+      #workspace { grid-template-columns:1fr; grid-template-rows:minmax(0,1fr) auto; }
+      #viewport { grid-column:1; grid-row:1; }
+      #controls { grid-column:1; grid-row:2; max-height:36vh; border-left:0; border-top:1px solid var(--line); }
+      #viewport.compare { grid-template-columns:1fr; grid-template-rows:repeat(2,minmax(220px,1fr)); overflow:auto; }
+      footer { display:none; }
+    }
+  </style>
+</head>
+<body>
+  <div id="robo-render-root"></div>
+  <script id="robo-render-spec" type="application/json">/*__SCENE_SPEC__*/</script>
+  <script src="assets/robo-render-vendor.iife.js"></script>
+  <script src="assets/robo-render-font.js"></script>
+  <script src="assets/robo-render-track.js"></script>
+  <script src="assets/robo-render-core.js"></script>
+  <!--__ROBO_RENDER_MOD_SCRIPTS__-->
+  <script src="assets/robo-render-viewer.js"></script>
+</body>
+</html>

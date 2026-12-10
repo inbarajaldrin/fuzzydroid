@@ -1,0 +1,8 @@
+{
+  "name": "views",
+  "api": 1,
+  "description": "Camera presets, fit to content, focus on a part, compare-view camera sync, and perspective or orthographic projection.",
+  "after": [
+    "animation"
+  ]
+}

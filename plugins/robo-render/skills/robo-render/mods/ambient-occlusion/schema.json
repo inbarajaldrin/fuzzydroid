@@ -1,0 +1,30 @@
+{
+  "type": "object",
+  "properties": {
+    "radius": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "Sampling radius in scene metres."
+    },
+    "minDistance": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Depth gap in metres below which a sample does not occlude."
+    },
+    "maxDistance": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "Depth gap in metres above which a sample does not occlude."
+    },
+    "samples": {
+      "type": "integer",
+      "minimum": 4,
+      "maximum": 64
+    },
+    "ground": {
+      "type": "boolean",
+      "description": "Let stage dressing such as a shadow ground take part in the occlusion."
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,5 @@
+{
+  "name": "edge-lines",
+  "api": 1,
+  "description": "Thin feature-edge lines on parts; never on robot (URDF) links."
+}

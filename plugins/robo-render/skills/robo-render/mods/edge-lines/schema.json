@@ -1,0 +1,35 @@
+{
+  "type": "object",
+  "properties": {
+    "targets": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Asset ids to outline; default every asset that is not a URDF robot."
+    },
+    "exclude": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Asset ids never outlined, such as a robot imported as a mesh."
+    },
+    "angle": {
+      "type": "number",
+      "minimum": 1,
+      "maximum": 179,
+      "description": "Crease threshold in degrees."
+    },
+    "color": {
+      "type": "string",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "opacity": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    }
+  },
+  "additionalProperties": false
+}

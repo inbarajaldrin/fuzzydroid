@@ -1,0 +1,11 @@
+{
+  "name": "robo-render-vendor-bundle",
+  "private": true,
+  "type": "module",
+  "description": "Pinned inputs of assets/robo-render-vendor.iife.js. scripts/rebuild_vendor_bundle.sh installs them with npm ci, which verifies every package against package-lock.json.",
+  "dependencies": {
+    "esbuild": "0.25.12",
+    "three": "0.185.1",
+    "urdf-loader": "0.13.1"
+  }
+}

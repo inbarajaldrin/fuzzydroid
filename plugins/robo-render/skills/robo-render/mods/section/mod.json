@@ -1,0 +1,5 @@
+{
+  "name": "section",
+  "api": 1,
+  "description": "Live cut plane: clips every part, fills the cuts with solid caps, adds a drag handle and a Section panel, and emits section.change."
+}

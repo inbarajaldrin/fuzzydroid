@@ -1,0 +1,9 @@
+{
+  "description": "The component tree: how far it opens and whether it lists the meshes inside each component.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "expand": {"type": "integer", "minimum": 0, "maximum": 64},
+    "showMeshes": {"type": "boolean", "default": false}
+  }
+}

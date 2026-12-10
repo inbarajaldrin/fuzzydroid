@@ -1,0 +1,16 @@
+{
+  "description": "Targets tinted (and optionally faded) once every asset exists.",
+  "type": "array",
+  "default": [],
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["target"],
+    "properties": {
+      "target": {"type": "string", "format": "target"},
+      "color": {"type": "string", "format": "color", "default": "#ef4444"},
+      "opacity": {"type": "number", "minimum": 0, "maximum": 1},
+      "note": {"type": "string"}
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "animation",
+  "api": 1,
+  "description": "Asset pose tracks and the transport: play, pause, scrub, loop and speed.",
+  "after": [
+    "frame-overlays"
+  ]
+}

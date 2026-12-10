@@ -1,0 +1,5 @@
+{
+  "name": "id-pass",
+  "api": 1,
+  "description": "On request, draws each asset in its own flat unlit colour and counts each asset's pixels exactly."
+}

@@ -1,0 +1,9 @@
+{
+  "schemaVersion":1,
+  "title":"Guard comparison",
+  "style":"dark",
+  "compare":[
+    {"id":"before","title":"Before","spec":"./compare-left.json"},
+    {"id":"after","title":"After","spec":"./compare-right.json"}
+  ]
+}

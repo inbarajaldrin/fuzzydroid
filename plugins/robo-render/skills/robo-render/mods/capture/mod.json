@@ -1,0 +1,8 @@
+{
+  "name": "capture",
+  "api": 1,
+  "description": "Capture mode for scripts/capture.py: the viewport alone, drawn frame by frame at set times and views.",
+  "after": [
+    "ui"
+  ]
+}

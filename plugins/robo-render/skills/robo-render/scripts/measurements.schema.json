@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "robo-render measurement document (fact sheet, schemaVersion 1)",
+  "description": "Facts with provenance, and the spatial measurements that place some of them in the viewer's normalized world (metres, Y up, right-handed). Written in the JSON Schema subset scripts/config_schema.py checks; scripts/measurements.py adds the rules a schema cannot state. See references/measurements.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "subject", "facts", "measurements"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "subject": {"type": "string"},
+    "facts": {
+      "type": "array",
+      "uniqueBy": "key",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "label", "value", "units", "origin", "source"],
+        "properties": {
+          "key": {"type": "string", "minLength": 1},
+          "label": {"type": "string"},
+          "value": {"type": ["number", "null"]},
+          "units": {"type": "string"},
+          "origin": {"enum": ["measured", "record", "source", "derived", "declared"]},
+          "source": {"type": "string", "pattern": "\\S"},
+          "display": {"type": ["string", "null"]},
+          "exact": {"type": ["string", "null"]},
+          "note": {"type": "string"}
+        }
+      }
+    },
+    "measurements": {
+      "type": "array",
+      "uniqueBy": "id",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "fact", "operation", "quality", "subjects", "validity", "drawing"],
+        "properties": {
+          "id": {"type": "string", "format": "id"},
+          "fact": {"type": "string", "minLength": 1},
+          "operation": {"enum": ["minimum-distance", "common-volume", "section"]},
+          "quality": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["basis", "method", "toleranceM", "assertion"],
+            "properties": {
+              "basis": {"enum": ["brep", "analytic", "mesh"]},
+              "method": {"type": "string", "minLength": 1},
+              "toleranceM": {"type": ["number", "null"], "minimum": 0},
+              "assertion": {"enum": ["measured", "assumed", "bound"]}
+            }
+          },
+          "subjects": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["asset"],
+              "properties": {
+                "asset": {"type": "string", "format": "id"},
+                "node": {"type": "string", "minLength": 1},
+                "mesh": {"type": "integer", "minimum": 0},
+                "primitive": {"type": "integer", "minimum": 0},
+                "face": {"type": "integer", "minimum": 0},
+                "geometryDigest": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+                "signature": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["type"],
+                  "properties": {
+                    "type": {"enum": ["plane", "cylinder", "cone", "sphere", "torus"]},
+                    "origin": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                    "normal": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                    "axis": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                    "apex": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                    "center": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                    "radius": {"type": "number", "exclusiveMinimum": 0},
+                    "semiAngle": {"type": "number"},
+                    "majorRadius": {"type": "number", "exclusiveMinimum": 0},
+                    "minorRadius": {"type": "number", "exclusiveMinimum": 0}
+                  }
+                }
+              }
+            }
+          },
+          "validity": {
+            "description": "When the measurement stays true. placements holds, for each subject in subject order, where its asset sat when it was measured: the asset's pose times its up-axis rotation (metres, independent of source units), a 4 x 4 matrix as 16 numbers row by row. Two placements agree when each of the 12 numbers of their top three rows differs by at most 1e-6 (PLACEMENT_TOLERANCE in scripts/measurements.py); the bottom row is 0, 0, 0, 1. unitScales holds, for each subject in subject order, the metres per unit of the coordinates it was measured in; it must be the scene's scale for the asset (its source units, or millimetres for a STEP asset).",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["geometryDigest", "placements", "unitScales"],
+            "properties": {
+              "geometryDigest": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+              "placements": {
+                "type": "array", "minItems": 1,
+                "items": {"type": "array", "items": {"type": "number"}, "minItems": 16, "maxItems": 16}
+              },
+              "unitScales": {
+                "type": "array", "minItems": 1,
+                "items": {"type": "number", "exclusiveMinimum": 0}
+              }
+            }
+          },
+          "drawing": {
+            "description": "How the measurement is drawn in the viewer's normalized world, one shape per kind: dimension and arrow carry two witnesses; section-polyline its polylines and the cut plane; overlap-region a GLB resource beside the sheet. deflectionM is the tessellation deflection of a drawn curve or region, never the measurement's tolerance.",
+            "type": "object",
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "frame", "witnesses"],
+                "properties": {
+                  "kind": {"enum": ["dimension", "arrow"]},
+                  "frame": {"const": "normalized-world"},
+                  "witnesses": {
+                    "type": "array", "minItems": 2, "maxItems": 2,
+                    "items": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}
+                  },
+                  "deflectionM": {"type": "number", "exclusiveMinimum": 0}
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "frame", "polylines", "plane"],
+                "properties": {
+                  "kind": {"const": "section-polyline"},
+                  "frame": {"const": "normalized-world"},
+                  "polylines": {
+                    "type": "array", "minItems": 1,
+                    "items": {
+                      "type": "array", "minItems": 2,
+                      "items": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}
+                    }
+                  },
+                  "plane": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["origin", "normal"],
+                    "properties": {
+                      "origin": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                      "normal": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}
+                    }
+                  },
+                  "deflectionM": {"type": "number", "exclusiveMinimum": 0}
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "frame", "resource"],
+                "properties": {
+                  "kind": {"const": "overlap-region"},
+                  "frame": {"const": "normalized-world"},
+                  "resource": {"type": "string", "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))[A-Za-z0-9_][A-Za-z0-9_./-]*\\.glb$"},
+                  "deflectionM": {"type": "number", "exclusiveMinimum": 0}
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

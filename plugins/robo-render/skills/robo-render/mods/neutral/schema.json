@@ -1,0 +1,36 @@
+{
+  "type": "object",
+  "properties": {
+    "backdrop": {
+      "type": "string",
+      "pattern": "^(grey|white|#[0-9a-fA-F]{6})$",
+      "description": "grey (rgb 207), white, or #rrggbb."
+    },
+    "matte": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Asset ids drawn matte, at roughness 0.85."
+    },
+    "keyShadowShare": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Share of the key light that casts shadows."
+    },
+    "shadowMapSize": {
+      "type": "integer",
+      "enum": [
+        1024,
+        2048,
+        4096
+      ]
+    },
+    "ground": {
+      "type": "boolean",
+      "description": "false leaves out the ground: the floor, its grid and the shadow."
+    }
+  },
+  "additionalProperties": false
+}

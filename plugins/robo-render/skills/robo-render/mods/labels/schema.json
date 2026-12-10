@@ -1,0 +1,138 @@
+{
+  "type": [
+    "array",
+    "object"
+  ],
+  "description": "Name tags. Each points at a visible surface point of its target's own geometry (a URDF link's own meshes, not the links below it) and sits in a column beside the model. Tags open hidden and the toolbar's Labels button shows them: either the array of tags, or {show, items} where `show: true` opens them shown.",
+  "default": [],
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "target",
+      "text"
+    ],
+    "properties": {
+      "target": {
+        "type": "string",
+        "format": "target",
+        "description": "An asset id or asset/node-or-link target."
+      },
+      "text": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Inserted as text, never HTML."
+      },
+      "offset": {
+        "type": "array",
+        "items": {
+          "type": "number"
+        },
+        "minItems": 3,
+        "maxItems": 3,
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "description": "Non-zero: a fixed anchor this far (metres, scene frame) from the centre of the target's own geometry, instead of a surface point."
+      },
+      "color": {
+        "type": "string",
+        "format": "color",
+        "description": "Accent for the tag edge, leader and anchor dot."
+      },
+      "priority": {
+        "type": "number",
+        "description": "When a column runs out of room, lower priority gives way first. Default 0."
+      },
+      "occluded": {
+        "enum": [
+          "dim",
+          "hide",
+          "show"
+        ],
+        "description": "While no part of the target is visible: dim the tag and dash its leader, hide it, or show it as usual. Default dim."
+      },
+      "side": {
+        "enum": [
+          "auto",
+          "left",
+          "right"
+        ],
+        "description": "Column for the tag. Default auto (the side of the model its anchor is on)."
+      }
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "show": {
+      "type": "boolean",
+      "default": false,
+      "description": "Show the tags when the viewer opens."
+    },
+    "items": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "target",
+          "text"
+        ],
+        "properties": {
+          "target": {
+            "type": "string",
+            "format": "target",
+            "description": "An asset id or asset/node-or-link target."
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Inserted as text, never HTML."
+          },
+          "offset": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3,
+            "default": [
+              0,
+              0,
+              0
+            ],
+            "description": "Non-zero: a fixed anchor this far (metres, scene frame) from the centre of the target's own geometry, instead of a surface point."
+          },
+          "color": {
+            "type": "string",
+            "format": "color",
+            "description": "Accent for the tag edge, leader and anchor dot."
+          },
+          "priority": {
+            "type": "number",
+            "description": "When a column runs out of room, lower priority gives way first. Default 0."
+          },
+          "occluded": {
+            "enum": [
+              "dim",
+              "hide",
+              "show"
+            ],
+            "description": "While no part of the target is visible: dim the tag and dash its leader, hide it, or show it as usual. Default dim."
+          },
+          "side": {
+            "enum": [
+              "auto",
+              "left",
+              "right"
+            ],
+            "description": "Column for the tag. Default auto (the side of the model its anchor is on)."
+          }
+        }
+      }
+    }
+  }
+}

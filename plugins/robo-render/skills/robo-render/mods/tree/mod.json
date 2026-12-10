@@ -1,0 +1,8 @@
+{
+  "name": "tree",
+  "api": 1,
+  "description": "The component tree: each asset's real hierarchy (assembly components, bodies, or a robot's links by joint) with show/hide, select, hover and focus that stay in step with the 3D view.",
+  "after": [
+    "urdf"
+  ]
+}

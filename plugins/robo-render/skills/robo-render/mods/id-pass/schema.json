@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "properties": {
+    "background": {
+      "type": "string",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "exclude": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Asset ids left out of the pass (hidden while it is on)."
+    },
+    "enabled": {
+      "type": "boolean",
+      "description": "Start with the pass on."
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,13 @@
+{
+  "type": "object",
+  "description": "A navigation cube drawn by its own small renderer over a corner of each pane. Its faces are named in the model's source convention (TOP looks down the source up axis; FRONT looks from -Y for a Z-up source, from +Z for a Y-up one).",
+  "default": {},
+  "properties": {
+    "corner": {"enum": ["top-right", "top-left", "bottom-right", "bottom-left"], "default": "top-right"},
+    "size": {"type": "integer", "minimum": 80, "maximum": 240, "default": 130, "description": "Side of the cube's square, CSS px."},
+    "labels": {"type": "boolean", "default": true, "description": "Name the faces TOP, BOTTOM, FRONT, BACK, LEFT, RIGHT."},
+    "home": {"type": "string", "format": "id", "description": "Camera preset the home button returns to. Default: the first preset, else the opening view fitted to the content."},
+    "capture": {"type": "boolean", "default": false, "description": "Show the cube in captures made by scripts/capture.py."}
+  },
+  "additionalProperties": false
+}

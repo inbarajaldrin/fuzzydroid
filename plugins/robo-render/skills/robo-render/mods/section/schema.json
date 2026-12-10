@@ -1,0 +1,15 @@
+{
+  "type": "object",
+  "description": "A cut plane n·x = offset in scene metres (Y-up). Geometry on the side the normal points to is cut away; the kept half shows solid caps.",
+  "properties": {
+    "normal": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "Points at the half that is cut away. Default [0, 0, 1]."},
+    "offset": {"type": "number", "description": "Signed distance of the plane from the origin along normal, metres. Default: through the centre of the content."},
+    "enabled": {"type": "boolean", "description": "Start with the cut on. Default true."},
+    "caps": {"type": "boolean", "description": "Fill cut parts with solid caps. Default true."},
+    "handle": {"type": "boolean", "description": "Show the plane outline and its drag handle. Default true."},
+    "capColor": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "description": "One colour for every cap instead of each part's own."},
+    "capContrast": {"type": "number", "minimum": 0, "maximum": 60, "description": "How far a cap's CIELAB lightness L* sits from its part's: darker on a part with L* of 50 or more, lighter below. Default 30."},
+    "capHatch": {"type": "boolean", "description": "Draw 45° hatch lines over the caps. Default true."}
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,8 @@
+{
+  "name": "selection",
+  "api": 1,
+  "description": "Selection: pointer picks become hover and selection state (target, face, filter) by one set of rules.",
+  "after": [
+    "faces"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "name": "toolbar",
+  "api": 1,
+  "description": "The navigation toolbar at the bottom centre of each pane: fit, zoom to selection, named views, the selection filter and the name-tag toggle; kept out of captures.",
+  "after": [
+    "views",
+    "labels",
+    "selection",
+    "tree"
+  ]
+}

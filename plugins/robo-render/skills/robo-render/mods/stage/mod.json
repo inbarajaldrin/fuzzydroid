@@ -1,0 +1,5 @@
+{
+  "name": "stage",
+  "api": 1,
+  "description": "The stage a style names with its stage token: fixed or view-aimed lights with shadows fitted to the content, a grid of lines or a zoom-adaptive CAD grid, axis lines, a contact or top-down shadow, a reflection and a CAD canvas."
+}

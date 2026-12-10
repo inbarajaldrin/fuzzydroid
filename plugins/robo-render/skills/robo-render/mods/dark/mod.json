@@ -1,0 +1,53 @@
+{
+  "name": "dark",
+  "api": 1,
+  "description": "The dark style: dark slate stage with a bright key light and a cool fill.",
+  "style": true,
+  "tokens": {
+    "ui": {
+      "colorScheme": "dark",
+      "--bg": "#10161d",
+      "--panel": "#151d26",
+      "--panel-raised": "#1c2732",
+      "--ink": "#edf3f8",
+      "--muted": "#93a4b5",
+      "--line": "#344555",
+      "--line-strong": "#506779",
+      "--accent": "#67d5ff",
+      "--accent-soft": "#173847",
+      "--warning": "#ffc16a",
+      "--danger": "#ff8a91",
+      "--shadow": "0 16px 42px rgba(0,0,0,.42)"
+    },
+    "scene": {
+      "--stage": "radial-gradient(circle at 38% 22%, #35404b 0%, #1e2730 48%, #10161d 100%)",
+      "palette": [
+        "#b6bec5",
+        "#93a5b2",
+        "#b7a889",
+        "#809d98",
+        "#a99da9"
+      ],
+      "sceneAccent": "#67d5ff",
+      "roughness": 0.38,
+      "metalness": 0.24
+    },
+    "stage": {
+      "lights": "fixed",
+      "hemiSky": "#f4f7fb",
+      "hemiGround": "#1b2732",
+      "hemi": 1.45,
+      "keyColor": "#fff1df",
+      "key": 3.0,
+      "fillColor": "#9bc9ff",
+      "fill": 1.15,
+      "grid": "lines",
+      "gridColor": "#607283",
+      "gridColor2": "#2d3c49",
+      "gridOpacity": 0.2,
+      "shadow": "contact",
+      "shadowColor": "#070b10",
+      "shadowOpacity": 0.4
+    }
+  }
+}

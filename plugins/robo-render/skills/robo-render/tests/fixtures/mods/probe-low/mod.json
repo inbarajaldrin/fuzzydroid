@@ -1,0 +1,5 @@
+{
+  "name": "probe-low",
+  "api": 1,
+  "description": "Contract-test mod low in the stack: adjusts the renderer, owns probe-low.order."
+}

@@ -34,3 +34,63 @@ jobs:
       - run: uv run --python 3.11 --extra dev python -m pytest -q
       # Match the validated Ruff version in Fusion's development lockfile.
       - run: uv run --python 3.11 --extra dev --with ruff==0.15.10 ruff check fuzzydroid_${{ matrix.plugin }}
+
+  # robo-render runs in two parallel jobs: the fast suites here, the browser contract suite (the
+  # longest) in robo-render-contract. Both render in headless Chrome on SwiftShader (the CPU WebGL
+  # backend), which is what the tests ask for, so the runner needs no GPU.
+  # Three checks read models that live outside the repository and skip unless an environment
+  # variable names them: the real-robot label fit (ROBO_RENDER_REAL_URDF), real-STEP face identity
+  # (ROBO_RENDER_REAL_STEP) and the hands-on depth-tie specs (ROBO_RENDER_HANDS_ON_SPECS). CI sets none.
+  # UV_MANAGED_PYTHON keeps the system interpreter's dist-packages (an apt SciPy built for an older
+  # NumPy, say) out of the test environments.
+  robo-render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      UV_MANAGED_PYTHON: 'true'
+    defaults:
+      run:
+        working-directory: plugins/robo-render/skills/robo-render
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      # The runner image ships Google Chrome and Node.js; ffmpeg it does not.
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      # The browser and clip tests skip without Chrome or ffmpeg, so their absence fails here instead.
+      - name: Require Chrome and ffmpeg
+        run: google-chrome --version && ffmpeg -version && ffprobe -version
+      - name: Core (specs, adapters, viewer build)
+        run: uv run --python 3.12 --with numpy --with trimesh --with pycollada==0.9.3 --with usd-core==26.8 --with pillow --with cadquery-ocp==8.0.1.1.0 python tests/test_robo_render.py
+      - name: Capture
+        run: uv run --python 3.12 --with numpy --with trimesh --with pillow python tests/test_capture.py
+      - name: Measured explainer
+        run: uv run --python 3.12 --with numpy --with matplotlib --with trimesh python tests/test_measured_explainer.py
+      - name: Measurements
+        run: uv run --python 3.12 --with numpy --with trimesh --with pillow --with matplotlib --with cadquery-ocp==8.0.1.1.0 python tests/test_measurements.py
+      - name: Animation math
+        run: node tests/test_animation_math.js
+      # Fetches a public robot (Gepetto/example-robot-data) and a STEP sample pinned to a commit.
+      - name: Acceptance (every lens, public models)
+        run: uv run --python 3.12 --with numpy --with trimesh --with cadquery-ocp==8.0.1.1.0 python tests/run_acceptance.py --work "$RUNNER_TEMP/robo-render-acceptance"
+      - name: Validate built-in mods
+        run: for mod in mods/*/; do uv run --python 3.12 python scripts/mods.py validate "$mod"; done
+      # Last, so it also catches a model file any test left in the skill.
+      - name: Purity
+        run: python3 tests/test_purity.py
+
+  robo-render-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      UV_MANAGED_PYTHON: 'true'
+    defaults:
+      run:
+        working-directory: plugins/robo-render/skills/robo-render
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Require Chrome
+        run: google-chrome --version
+      - name: Mod API contract
+        run: uv run --python 3.12 --with numpy --with trimesh python tests/test_mod_contract.py

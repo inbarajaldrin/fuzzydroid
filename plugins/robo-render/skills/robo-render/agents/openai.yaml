@@ -1,0 +1,4 @@
+interface:
+  display_name: "robo-render"
+  short_description: "Build offline interactive and animated 3D viewers"
+  default_prompt: "Use $robo-render:robo-render to turn this model or robotics question into a shareable interactive 3D viewer."

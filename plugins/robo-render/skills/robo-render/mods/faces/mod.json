@@ -1,0 +1,8 @@
+{
+  "name": "faces",
+  "api": 1,
+  "description": "The faces lens: B-rep face picking, the hovered and selected face drawn on the part with the selected face's analytic frame.",
+  "after": [
+    "urdf"
+  ]
+}

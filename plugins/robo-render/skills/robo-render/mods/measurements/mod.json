@@ -1,0 +1,8 @@
+{
+  "name": "measurements",
+  "api": 1,
+  "description": "Draws the measurement document the build packaged (a fact sheet with spatial measurements) on the model: dimensions, arrows, section polylines and overlap regions with labels saying how each number was obtained, grey and dashed once their parts move; a Measurements panel shows and hides each.",
+  "package": {
+    "factsheet": "measurement-document"
+  }
+}

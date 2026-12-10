@@ -1,0 +1,5 @@
+{
+  "name": "viewcube",
+  "api": 1,
+  "description": "A navigation cube in a corner of each pane: click a face, edge or corner to turn the camera to that view, drag it to orbit, in a face view step to the next face or roll a quarter turn, home to the view set as home or the first preset, switch perspective or orthographic; kept out of captures."
+}

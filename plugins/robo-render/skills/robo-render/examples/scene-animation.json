@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "title": "Compact assembly motion",
+  "description": "A 90 mm component moves from approach to seated pose.",
+  "style": "dark",
+  "assets": [
+    {"id":"fixture","primitive":{"type":"box","size":[0.12,0.012,0.08]},"pose":{"position":[0,0.006,0]}},
+    {"id":"movingPart","primitive":{"type":"box","size":[0.09,0.018,0.035]},"pose":{"position":[-0.11,0.035,0]},"color":"#9fb4c0"}
+  ],
+  "labels": [{"target":"movingPart","text":"Approach and seat"}],
+  "animations": [{"target":"movingPart","delay":0.25,"easing":"easeInOut","keys":[
+    {"t":0,"position":[-0.11,0.035,0]},
+    {"t":1.2,"position":[0,0.035,0],"quaternion":[0,0,0,1]},
+    {"t":2.0,"position":[0,0.021,0]}
+  ]}],
+  "frameOverlays": [{
+    "id": "declaredFrames",
+    "label": "Declared assembly frames",
+    "authority": {"kind": "declared_graph", "reference": "compactAssemblyGraph"},
+    "samplingClock": "recorded_time",
+    "axisLength": 0.045,
+    "lineWidth": 0.003,
+    "frames": [{
+      "id": "movingPartFrame",
+      "parent": "assemblyFrame",
+      "samples": [
+        {"t": 0, "position": [-0.11,0.035,0], "quaternion": [0,0,0,1]},
+        {"t": 1.2, "position": [0,0.035,0], "quaternion": [0,0,0,1]},
+        {"t": 2.0, "position": [0,0.021,0], "quaternion": [0,0,0,1]}
+      ]
+    }]
+  }]
+}

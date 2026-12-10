@@ -1,0 +1,20 @@
+{
+  "name": "cad",
+  "api": 1,
+  "description": "The cad style: the neutral style's view lights on a white CAD canvas, the model's own colours, a zoom-adaptive grid, X/Y axis lines and a soft top-down shadow.",
+  "style": true,
+  "extends": "neutral",
+  "tokens": {
+    "scene": {
+      "--stage": "#ffffff",
+      "palette": "model"
+    },
+    "stage": {
+      "canvas": "light",
+      "grid": "adaptive",
+      "axes": true,
+      "shadow": "top-down",
+      "floor": "none"
+    }
+  }
+}

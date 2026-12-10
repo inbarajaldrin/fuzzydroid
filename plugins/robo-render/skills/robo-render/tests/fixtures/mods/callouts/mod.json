@@ -1,0 +1,5 @@
+{
+  "name": "callouts",
+  "api": 1,
+  "description": "Sample label replacement: plain callouts beside each target, no leader lines."
+}

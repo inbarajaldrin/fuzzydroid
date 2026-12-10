@@ -1,0 +1,12 @@
+{
+  "description": "Defaults for scripts/capture.py when it captures this viewer; its own flags override them.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "width": {"type": "integer", "minimum": 16, "maximum": 8192},
+    "height": {"type": "integer", "minimum": 16, "maximum": 8192},
+    "dpr": {"type": "number", "exclusiveMinimum": 0, "maximum": 2, "description": "Device pixel ratio: output pixels are the size times it."},
+    "fps": {"type": "integer", "minimum": 1, "maximum": 120},
+    "camera": {"type": "string", "format": "id"}
+  }
+}

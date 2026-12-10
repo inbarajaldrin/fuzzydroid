@@ -1,0 +1,5 @@
+{
+  "name": "probe",
+  "api": 1,
+  "description": "Contract-test mod on top of the stack: rewrites input, misbehaves on purpose, records pane scoping."
+}

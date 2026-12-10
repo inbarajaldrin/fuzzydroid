@@ -1,0 +1,5 @@
+{
+  "name": "ambient-occlusion",
+  "api": 1,
+  "description": "Screen-space ambient occlusion: darkens creases and contact points in the render step."
+}

@@ -1,0 +1,15 @@
+{
+  "description": "Appearance per target, applied once every asset exists: an asset, or one part of it (`asset/node` for a GLB or STEP node, `asset/link` for a URDF link). Later entries win where targets overlap; a highlight's opacity wins over both.",
+  "type": "array",
+  "uniqueBy": "target",
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["target"],
+    "properties": {
+      "target": {"type": "string", "format": "target"},
+      "opacity": {"type": "number", "minimum": 0, "maximum": 1, "description": "1 is solid. Below 1 the part is transparent; below 0.96 it writes no depth, casts no shadow and is left out of section caps and ambient occlusion; below 0.5 (the part model's see-through) framing, the name tags and the component tree look through it. Still pickable."},
+      "color": {"type": "string", "format": "color", "description": "Base colour (CSS hex); hover, selection and highlight tints still apply over it."}
+    }
+  }
+}

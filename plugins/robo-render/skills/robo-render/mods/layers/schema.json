@@ -1,0 +1,16 @@
+{
+  "description": "Named visibility toggles; an asset joins the layer its `layer` field names.",
+  "type": "array",
+  "default": [],
+  "uniqueBy": "id",
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["id"],
+    "properties": {
+      "id": {"type": "string", "format": "id"},
+      "label": {"type": "string"},
+      "visible": {"type": "boolean", "default": true}
+    }
+  }
+}

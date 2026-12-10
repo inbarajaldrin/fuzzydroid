@@ -33,6 +33,8 @@ derivative-work relationship.
 **Used in:**
 - `plugins/fusion/viewer/urdf/viewer/assets/URDFLoader-*.js` — Three.js URDF loader (bundled, minified)
 - `plugins/fusion/viewer/urdf/viewer/assets/URDFDragControls-*.js` — drag controls for URDF joints (bundled, minified)
+- `plugins/robo-render/skills/robo-render/assets/robo-render-vendor.iife.js` — urdf-loader 0.13.1, bundled and
+  minified with three.js. License: `plugins/robo-render/skills/robo-render/assets/licenses/urdf-loaders-Apache-2.0.txt`.
 
 ## Three.js
 
@@ -44,11 +46,12 @@ derivative-work relationship.
   `OrbitControls-*.js` — urdf-loaders is a Three.js plugin and ships Three.js
   classes in the minified output. The `@license`/copyright block is preserved
   in the bundled file.
-- Referenced at runtime (loaded from unpkg, not bundled) by
-  `plugins/fusion/viewer/usd/serve_usd.py` — this usage does not redistribute
-  Three.js, but it is listed here for completeness.
+- `plugins/fusion/viewer/usd/serve_usd.py` loads three.js from unpkg when the page
+  opens; no copy of it is in this repository.
 - `plugins/fusion/viewer/urdf/viewer/assets/vendor/three.module.js` — r169,
   redistributed for the viewer overlay with `THREE-LICENSE.txt` beside it.
+- `plugins/robo-render/skills/robo-render/assets/robo-render-vendor.iife.js` — three.js 0.185.1, bundled and
+  minified with urdf-loader. License: `plugins/robo-render/skills/robo-render/assets/licenses/three-MIT.txt`.
 
 ## three-mesh-bvh
 
@@ -58,6 +61,23 @@ derivative-work relationship.
 **Used in:** `plugins/fusion/viewer/urdf/viewer/assets/vendor/three-mesh-bvh.module.js`
 for viewer collision/pruning queries. The upstream license is included beside
 the module as `THREE-MESH-BVH-LICENSE.txt`.
+
+## Cascadio
+
+**Source:** https://github.com/trimesh/cascadio
+**Copyright:** Copyright (c) 2024 Michael Dawson-Haggerty
+**License:** MIT
+**Used in:** `plugins/robo-render/skills/robo-render/scripts/step_glb.py` contains a Python port of Cascadio's
+`extractFacePrimitive` and writes its `TM_brep_faces` glTF extension. License:
+`plugins/robo-render/skills/robo-render/scripts/licenses/cascadio-MIT.txt`.
+
+## Inter
+
+**Source:** https://github.com/rsms/inter (release v4.1)
+**Copyright:** Copyright (c) 2016 The Inter Project Authors
+**License:** SIL Open Font License 1.1 (SPDX-License-Identifier: OFL-1.1)
+**Used in:** `plugins/robo-render/skills/robo-render/assets/robo-render-font.js`, a subset of `InterVariable.ttf`.
+License: `plugins/robo-render/skills/robo-render/assets/licenses/Inter-OFL.txt`.
 
 ## Autodesk Fusion 360 Python API Stubs
 

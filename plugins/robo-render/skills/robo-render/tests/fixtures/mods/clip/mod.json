@@ -1,0 +1,5 @@
+{
+  "name": "clip",
+  "api": 1,
+  "description": "Sample user mod: one clip plane from its spec key, an offset slider, and clip.change events."
+}

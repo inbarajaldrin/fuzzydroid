@@ -98,6 +98,25 @@
         "robotics",
         "mcp"
       ]
+    },
+    {
+      "name": "robo-render",
+      "source": "./plugins/robo-render",
+      "description": "Render URDFs and CAD to inspect robot assets\u2014joints, limits, frames, units\u2014and let agents explain an issue in 2D or 3D instead of words.",
+      "author": {
+        "name": "Aldrin Inbaraj"
+      },
+      "category": "development",
+      "homepage": "https://github.com/inbarajaldrin/fuzzydroid",
+      "tags": [
+        "robotics",
+        "3d",
+        "viewer",
+        "urdf",
+        "cad",
+        "step",
+        "visualization"
+      ]
     }
   ]
 }

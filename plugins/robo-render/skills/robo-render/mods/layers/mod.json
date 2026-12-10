@@ -1,0 +1,8 @@
+{
+  "name": "layers",
+  "api": 1,
+  "description": "Named visibility layers and the Layers panel.",
+  "after": [
+    "urdf"
+  ]
+}

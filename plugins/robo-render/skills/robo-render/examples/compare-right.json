@@ -1,0 +1,11 @@
+{
+  "schemaVersion":1,
+  "title":"After",
+  "style":"dark",
+  "assets":[
+    {"id":"part","primitive":{"type":"box","size":[0.45,0.16,0.24]},"color":"#94a3b8"},
+    {"id":"guard","primitive":{"type":"box","size":[0.5,0.05,0.28]},"color":"#10b981","opacity":0.55,"pose":{"position":[0,0.12,0]}}
+  ],
+  "labels":[{"target":"guard","text":"Added guard"}],
+  "animations":[{"target":"guard","delay":0.35,"keys":[{"t":0,"position":[0,0.28,0]},{"t":1.15,"position":[0,0.12,0]}],"easing":"easeInOut"}]
+}

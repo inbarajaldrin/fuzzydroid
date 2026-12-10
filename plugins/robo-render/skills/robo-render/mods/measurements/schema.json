@@ -1,0 +1,8 @@
+{
+  "description": "A fact sheet for this scene (references/measurements.md). The source spec names it with `factsheet`, relative to the spec. The manifest packages that field as a measurement-document: the build validates the sheet, copies it and its resources unchanged into assets/measurements/, resolves every measurement's subjects against the converted assets, and writes `document`, `sha256`, `schemaVersion`, `resolved` and `placementTolerance` in its place.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "factsheet": {"type": "string", "minLength": 1}
+  }
+}

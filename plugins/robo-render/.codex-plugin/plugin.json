@@ -1,0 +1,26 @@
+{
+  "name": "robo-render",
+  "description": "Render URDFs and CAD to inspect robot assets\u2014joints, limits, frames, units\u2014and let agents explain an issue in 2D or 3D instead of words.",
+  "author": {
+    "name": "Aldrin Inbaraj"
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/inbarajaldrin/fuzzydroid",
+  "repository": "https://github.com/inbarajaldrin/fuzzydroid",
+  "keywords": [
+    "robotics",
+    "3d",
+    "viewer",
+    "urdf",
+    "cad",
+    "step",
+    "visualization"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "robo-render",
+    "shortDescription": "Render URDFs and CAD to inspect robot assets",
+    "developerName": "Aldrin Inbaraj",
+    "category": "Developer Tools"
+  }
+}

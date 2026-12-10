@@ -1,0 +1,8 @@
+{
+  "name": "section-outlines",
+  "api": 1,
+  "description": "Where the section plane cuts the parts, the cut's outline as a crisp line over the caps and its length in the Section panel (traced on the mesh, so approximate to its tessellation).",
+  "after": [
+    "selection"
+  ]
+}

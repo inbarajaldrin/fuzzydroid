@@ -1,0 +1,5 @@
+{
+  "name": "frame-overlays",
+  "api": 1,
+  "description": "Source-labelled frame axes on the shared timeline, with the Frame sources panel."
+}

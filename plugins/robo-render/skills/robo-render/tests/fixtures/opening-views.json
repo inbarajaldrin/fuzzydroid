@@ -1,0 +1,169 @@
+{
+ "_about": "Opening camera of each example at viewport 1100x700 (its first preset, else the default fit): three.js type, fov, matrixWorld. A default camera.create must reproduce these exactly; the core fits the clip planes each tick.",
+ "scene-primitives": [
+  {
+   "type": "PerspectiveCamera",
+   "fov": 38,
+   "matrixWorld": [
+    0.707107,
+    0,
+    -0.707107,
+    0,
+    -0.257489,
+    0.931343,
+    -0.257489,
+    0,
+    0.658559,
+    0.364144,
+    0.658559,
+    0,
+    0.85,
+    0.65,
+    0.85,
+    1
+   ]
+  }
+ ],
+ "scene-neutral": [
+  {
+   "type": "PerspectiveCamera",
+   "fov": 38,
+   "matrixWorld": [
+    0.707107,
+    0,
+    -0.707107,
+    0,
+    -0.257489,
+    0.931343,
+    -0.257489,
+    0,
+    0.658559,
+    0.364144,
+    0.658559,
+    0,
+    0.85,
+    0.65,
+    0.85,
+    1
+   ]
+  }
+ ],
+ "scene-id-pass": [
+  {
+   "type": "PerspectiveCamera",
+   "fov": 38,
+   "matrixWorld": [
+    0.707107,
+    0,
+    -0.707107,
+    0,
+    -0.257489,
+    0.931343,
+    -0.257489,
+    0,
+    0.658559,
+    0.364144,
+    0.658559,
+    0,
+    0.85,
+    0.65,
+    0.85,
+    1
+   ]
+  }
+ ],
+ "scene-animation": [
+  {
+   "type": "PerspectiveCamera",
+   "fov": 42,
+   "matrixWorld": [
+    0.679408,
+    0,
+    -0.733761,
+    0,
+    -0.328171,
+    0.894411,
+    -0.303862,
+    0,
+    0.656284,
+    0.447245,
+    0.60767,
+    0,
+    0.137504,
+    0.108759,
+    0.136211,
+    1
+   ]
+  }
+ ],
+ "articulated-joint-animation": [
+  {
+   "type": "PerspectiveCamera",
+   "fov": 34,
+   "matrixWorld": [
+    -0.573576,
+    0,
+    -0.819152,
+    0,
+    -0.409576,
+    0.866025,
+    0.286788,
+    0,
+    0.709406,
+    0.5,
+    -0.496732,
+    0,
+    0.200202,
+    0.146317,
+    -0.119827,
+    1
+   ]
+  }
+ ],
+ "compare": [
+  {
+   "type": "PerspectiveCamera",
+   "fov": 42,
+   "matrixWorld": [
+    0.679408,
+    0,
+    -0.733761,
+    0,
+    -0.328171,
+    0.894411,
+    -0.303862,
+    0,
+    0.656284,
+    0.447245,
+    0.60767,
+    0,
+    1.012951,
+    0.772374,
+    0.917414,
+    1
+   ]
+  },
+  {
+   "type": "PerspectiveCamera",
+   "fov": 42,
+   "matrixWorld": [
+    0.679408,
+    0,
+    -0.733761,
+    0,
+    -0.328171,
+    0.894411,
+    -0.303862,
+    0,
+    0.656284,
+    0.447245,
+    0.60767,
+    0,
+    1.012951,
+    0.772374,
+    0.917414,
+    1
+   ]
+  }
+ ]
+}

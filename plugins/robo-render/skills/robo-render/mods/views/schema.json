@@ -1,0 +1,82 @@
+{
+  "description": "Named camera presets, each perspective or orthographic: an explicit position, or an orbit (azimuth, elevation, fit or distance) around the target. Either the array of presets, or an object with a spec-level `projection` and the `presets` array.",
+  "type": ["array", "object"],
+  "default": [],
+  "uniqueBy": "id",
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["id"],
+    "oneOf": [{"required": ["position"]}, {"required": ["orbit"]}],
+    "properties": {
+      "id": {"type": "string", "format": "id"},
+      "label": {"type": "string", "minLength": 1, "description": "Name shown in the Views menu. Default: the id."},
+      "position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+      "target": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+      "up": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+      "fov": {"type": "number", "minimum": 1, "maximum": 150, "default": 42},
+      "aspect": {"type": "number", "exclusiveMinimum": 0},
+      "projection": {"enum": ["perspective", "orthographic"], "description": "Default: the spec-level projection, else perspective."},
+      "height": {"type": "number", "exclusiveMinimum": 0, "description": "Orthographic: world units (metres) visible vertically. Default: framed from orbit.fit, else what a perspective camera of this fov shows at the target."},
+      "orbit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["azimuth", "elevation"],
+        "properties": {
+          "azimuth": {"type": "number"},
+          "elevation": {"type": "number", "minimum": -90, "maximum": 90},
+          "fit": {"type": "number", "exclusiveMinimum": 0, "default": 0.8, "description": "The share of the view the content fills: the bounding sphere across the narrower field of view, or in outline mode the outline across the tighter side."},
+          "distance": {"type": "number", "exclusiveMinimum": 0},
+          "frameRadius": {"type": "number", "exclusiveMinimum": 0}
+        }
+      }
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "projection": {"enum": ["perspective", "orthographic"], "default": "perspective", "description": "The projection of the opening view, of a fit, and of every preset that names none."},
+    "fit": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How the Fit button, the opening fit, a focus on one part and an orbit preset framed by `fit` frame the content; see-through parts (opacity below 0.5) are left out unless every part is see-through. Absent fields take the viewer's defaults (mode outline, margin 0.08).",
+      "properties": {
+        "mode": {"enum": ["sphere", "outline"], "description": "sphere: the content's bounding sphere fills the view. outline: the content's projected outline fills the tighter side of the view, centred."},
+        "margin": {"type": "number", "minimum": 0, "exclusiveMaximum": 0.5, "description": "Outline mode, Fit button, opening fit and focus: the fraction of the view's width or height left empty on each side of the outline."}
+      }
+    },
+    "presets": {
+      "type": "array",
+      "default": [],
+      "uniqueBy": "id",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "oneOf": [{"required": ["position"]}, {"required": ["orbit"]}],
+        "properties": {
+          "id": {"type": "string", "format": "id"},
+          "label": {"type": "string", "minLength": 1, "description": "Name shown in the Views menu. Default: the id."},
+          "position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+          "target": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+          "up": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+          "fov": {"type": "number", "minimum": 1, "maximum": 150, "default": 42},
+          "aspect": {"type": "number", "exclusiveMinimum": 0},
+          "projection": {"enum": ["perspective", "orthographic"], "description": "Default: the spec-level projection, else perspective."},
+          "height": {"type": "number", "exclusiveMinimum": 0, "description": "Orthographic: world units (metres) visible vertically. Default: framed from orbit.fit, else what a perspective camera of this fov shows at the target."},
+          "orbit": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["azimuth", "elevation"],
+            "properties": {
+              "azimuth": {"type": "number"},
+              "elevation": {"type": "number", "minimum": -90, "maximum": 90},
+              "fit": {"type": "number", "exclusiveMinimum": 0, "default": 0.8, "description": "The share of the view the content fills: the bounding sphere across the narrower field of view, or in outline mode the outline across the tighter side."},
+              "distance": {"type": "number", "exclusiveMinimum": 0},
+              "frameRadius": {"type": "number", "exclusiveMinimum": 0}
+            }
+          }
+        }
+      }
+    }
+  }
+}

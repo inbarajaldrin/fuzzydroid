@@ -1,0 +1,8 @@
+{
+  "name": "urdf",
+  "api": 1,
+  "description": "URDF robots: articulation, the Joints panel, embedded or URDF-named materials, and wireframe collision geometry.",
+  "after": [
+    "appearance"
+  ]
+}

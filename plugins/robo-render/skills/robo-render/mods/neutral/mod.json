@@ -1,0 +1,51 @@
+{
+  "name": "neutral",
+  "api": 1,
+  "style": true,
+  "description": "The neutral style: a light floor under the content that reaches the horizon, a zoom-adaptive grid on it, a soft top-down shadow, no tone mapping, the stage's view lights (dome, view-aimed key and rim) and matte parts.",
+  "tokens": {
+    "ui": {
+      "colorScheme": "light",
+      "--bg": "#e6e6e6",
+      "--panel": "#f5f5f5",
+      "--panel-raised": "#ffffff",
+      "--ink": "#1b2128",
+      "--muted": "#5f6873",
+      "--line": "#d2d2d2",
+      "--line-strong": "#a9aeb4",
+      "--accent": "#2563eb",
+      "--accent-soft": "#dde7fb",
+      "--warning": "#b45309",
+      "--danger": "#b91c1c",
+      "--shadow": "0 12px 30px rgba(27,33,40,.12)"
+    },
+    "scene": {
+      "--stage": "rgb(207,207,207)",
+      "palette": [
+        "#7f9cc0",
+        "#d2ab5f",
+        "#8db48a",
+        "#b08cc4",
+        "#d08d6c",
+        "#8fa3ad"
+      ],
+      "sceneAccent": "#2563eb",
+      "roughness": 0.55,
+      "metalness": 0
+    },
+    "stage": {
+      "lights": "view",
+      "toneMapping": "none",
+      "hemiSky": "#ffffff",
+      "hemiGround": "#adadad",
+      "hemi": 1.1,
+      "key": 2.2,
+      "keyShadowShare": 0.22,
+      "rim": 1.0154,
+      "shadowMapSize": 4096,
+      "shadow": "top-down",
+      "floor": "#e2e2e2",
+      "grid": "adaptive"
+    }
+  }
+}

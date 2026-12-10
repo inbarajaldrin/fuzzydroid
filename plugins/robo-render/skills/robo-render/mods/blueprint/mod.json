@@ -1,0 +1,53 @@
+{
+  "name": "blueprint",
+  "api": 1,
+  "description": "The blueprint style: deep-blue drafting stage with cyan lines and accents.",
+  "style": true,
+  "tokens": {
+    "ui": {
+      "colorScheme": "dark",
+      "--bg": "#04131f",
+      "--panel": "#081d2c",
+      "--panel-raised": "#0c273b",
+      "--ink": "#e0f2fe",
+      "--muted": "#7bb9d3",
+      "--line": "#1d506b",
+      "--line-strong": "#2b7599",
+      "--accent": "#38bdf8",
+      "--accent-soft": "#0c3e59",
+      "--warning": "#fbbf24",
+      "--danger": "#fb7185",
+      "--shadow": "0 14px 38px rgba(0,0,0,.38)"
+    },
+    "scene": {
+      "--stage": "radial-gradient(circle at 38% 22%, #103653 0%, #08243a 48%, #04131f 100%)",
+      "palette": [
+        "#4c94b6",
+        "#62a6c3",
+        "#3d7f9f",
+        "#73a9bd",
+        "#47758d"
+      ],
+      "sceneAccent": "#38d9ff",
+      "roughness": 0.48,
+      "metalness": 0.18
+    },
+    "stage": {
+      "lights": "fixed",
+      "hemiSky": "#dff4ff",
+      "hemiGround": "#09283d",
+      "hemi": 1.25,
+      "keyColor": "#d9f3ff",
+      "key": 2.6,
+      "fillColor": "#29b6e8",
+      "fill": 0.85,
+      "grid": "lines",
+      "gridColor": "#38bdf8",
+      "gridColor2": "#164e63",
+      "gridOpacity": 0.34,
+      "shadow": "contact",
+      "shadowColor": "#020b12",
+      "shadowOpacity": 0.34
+    }
+  }
+}

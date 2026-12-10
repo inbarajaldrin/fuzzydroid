@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "title": "Spindle and slide motion",
+  "description": "A continuous spindle turns at a constant rate while its carriage slides out and back.",
+  "lens": "articulated",
+  "style": "dark",
+  "assets": [
+    {"id": "tool", "path": "./articulated-joint-animation.urdf", "format": "urdf", "units": "m", "upAxis": "Z"}
+  ],
+  "jointValues": {"carriage_slide": 0.0, "output_spin": 0.0},
+  "jointAnimations": [
+    {"joint": "output_spin", "mode": "rate", "rate": 3.141592653589793, "duration": 4.0},
+    {"joint": "carriage_slide", "mode": "position", "easing": "easeInOut", "keys": [
+      {"t": 0, "value": 0.0},
+      {"t": 2.0, "value": 0.04},
+      {"t": 4.0, "value": 0.0}
+    ]}
+  ],
+  "highlights": [{"target": "tool/output", "color": "#f59e0b", "note": "Spindle output"}],
+  "views": [{"id": "overview", "orbit": {"azimuth": 35, "elevation": 30, "fit": 0.7}, "fov": 34}]
+}

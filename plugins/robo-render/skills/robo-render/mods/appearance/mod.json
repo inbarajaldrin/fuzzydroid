@@ -1,0 +1,5 @@
+{
+  "name": "appearance",
+  "api": 1,
+  "description": "Base part materials from the style tokens, opacity and colour per asset or part from the spec, plus hover, selection, highlight and opacity accents."
+}

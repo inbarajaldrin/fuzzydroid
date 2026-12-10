@@ -1,0 +1,8 @@
+{
+  "name": "inspect",
+  "api": 1,
+  "description": "The Inspect panel: a selected B-rep face's surface type and parameters (exact, from its analytic record), area and position (approximate, from its triangles); a selected part's bounding size and recorded volume.",
+  "after": [
+    "selection"
+  ]
+}

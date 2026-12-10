@@ -1,0 +1,53 @@
+{
+  "name": "warm",
+  "api": 1,
+  "description": "The warm style: warm paper stage, soft daylight and a muted part palette.",
+  "style": true,
+  "tokens": {
+    "ui": {
+      "colorScheme": "light",
+      "--bg": "#ded7cc",
+      "--panel": "#f8f5ef",
+      "--panel-raised": "#fffdf8",
+      "--ink": "#18212f",
+      "--muted": "#687383",
+      "--line": "#c8c0b6",
+      "--line-strong": "#a9a095",
+      "--accent": "#0f766e",
+      "--accent-soft": "#d9eee9",
+      "--warning": "#b45309",
+      "--danger": "#b91c1c",
+      "--shadow": "0 14px 36px rgba(24,33,47,.15)"
+    },
+    "scene": {
+      "--stage": "radial-gradient(circle at 38% 22%, #fffdf8 0%, #ece6dc 52%, #d9d1c5 100%)",
+      "palette": [
+        "#9aa9b2",
+        "#7895a4",
+        "#b29b7d",
+        "#82988c",
+        "#a58d99"
+      ],
+      "sceneAccent": "#0f8f83",
+      "roughness": 0.5,
+      "metalness": 0.12
+    },
+    "stage": {
+      "lights": "fixed",
+      "hemiSky": "#fff8ec",
+      "hemiGround": "#76859a",
+      "hemi": 1.65,
+      "keyColor": "#ffead2",
+      "key": 2.7,
+      "fillColor": "#b8d6ff",
+      "fill": 1.0,
+      "grid": "lines",
+      "gridColor": "#9b948a",
+      "gridColor2": "#c8c0b5",
+      "gridOpacity": 0.2,
+      "shadow": "contact",
+      "shadowColor": "#4b5563",
+      "shadowOpacity": 0.18
+    }
+  }
+}

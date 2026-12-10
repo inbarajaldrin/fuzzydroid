@@ -1,0 +1,8 @@
+{
+  "name": "highlights",
+  "api": 1,
+  "description": "Tints and fades the spec's highlight targets once every asset exists.",
+  "after": [
+    "animation"
+  ]
+}

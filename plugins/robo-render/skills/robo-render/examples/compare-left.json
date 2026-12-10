@@ -1,0 +1,8 @@
+{
+  "schemaVersion":1,
+  "title":"Before",
+  "style":"dark",
+  "assets":[{"id":"part","primitive":{"type":"box","size":[0.45,0.16,0.24]},"color":"#94a3b8"}],
+  "labels":[{"target":"part","text":"Unprotected edge"}],
+  "animations":[{"target":"part","keys":[{"t":0,"position":[0,0,0]},{"t":1.5,"position":[0,0.08,0]}],"easing":"easeInOut"}]
+}
