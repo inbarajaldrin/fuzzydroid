@@ -16,7 +16,7 @@ macOS, TCP 127.0.0.1:8765-8775 on Windows).
 | `--version` | Print CLI version and exit. |
 
 Set via env instead: `FUSION_BRIDGE_SOCKET`, `FUSION_BRIDGE_HOST`, `FUSION_BRIDGE_PORT`,
-`FUSION_BRIDGE_TIMEOUT` (default 120 s).
+`FUSION_BRIDGE_TIMEOUT` (default 300 s).
 
 ## Connectivity
 
@@ -24,11 +24,30 @@ Set via env instead: `FUSION_BRIDGE_SOCKET`, `FUSION_BRIDGE_HOST`, `FUSION_BRIDG
 fzd-fusion --json ping
 ```
 
-Returns `{"status": "ok", "message": "pong", "bridge": "fusion_bridge", "pid": <fusion_pid>}`. If the
-bridge is unreachable, you get a structured error pointing at `workflows/doctor.md`.
+Succeeds when the bridge answers. If it is unreachable, the error is
+`fusion_not_running` or `bridge_not_loaded` (Fusion runs without the add-in), each
+with a `remedy`.
 
 **Always ping first** when a session opens — it's the cheapest "is Fusion alive"
 check.
+
+## Start and stop Fusion (macOS only)
+
+```bash
+fzd-fusion --json launch [--timeout 300]
+fzd-fusion --json quit [--wait-uploads] [--upload-timeout 600] [--discard-unsaved] [--timeout 180]
+```
+
+| Flag | Effect |
+|---|---|
+| `launch --timeout` | Seconds to wait for Fusion to become ready (default 300). |
+| `quit --wait-uploads` | Wait for queued cloud uploads to finish instead of pausing them until the next launch. |
+| `quit --upload-timeout` | With `--wait-uploads`, seconds to wait for the uploads (default 600). |
+| `quit --discard-unsaved` | Close the documents `quit` otherwise refuses to close (`model_changed`), discarding their unsaved changes. |
+| `quit --timeout` | Seconds to wait for Fusion to exit after its Exit command (default 180). |
+
+What they do, what they return and their typed errors: `references/lifecycle.md`. On
+Windows the user starts and quits Fusion.
 
 ## Project / file operations
 
@@ -60,8 +79,8 @@ present candidates, and confirm before opening.
 ## Design inspection
 
 ```bash
-fzd-fusion --json design info         # document name, body/component counts, units
-fzd-fusion --json design bodies       # list all bodies, with names + body counts
+fzd-fusion --json design info         # document name, root body count, occurrence count
+fzd-fusion --json design bodies       # names of the root component's bodies
 fzd-fusion --json design components   # list component occurrences
 fzd-fusion --json design bbox         # bounding box (min/max XYZ in cm)
 fzd-fusion --json design timeline     # feature history

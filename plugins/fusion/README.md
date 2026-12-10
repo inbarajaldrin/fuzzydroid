@@ -45,11 +45,34 @@ When setup prompts for the manual application step, enable the bridge:
 3. Switch to the **Add-Ins** tab
 4. Select `fusion_bridge`, then click **Run** and check **Run on Startup**
 
-The agent then runs doctor to verify state, the venv, add-in link, and live bridge.
+The agent then runs its health check (doctor) on the install, the plugin's Python
+environment, the add-in link and the live bridge.
+
+## Starting and stopping Fusion
+
+On macOS the agent starts and quits Fusion for you:
+
+- **Start**: Fusion opens in the background without taking focus, and the
+  agent waits until it can take commands. If Fusion offers to recover
+  documents after a crash, the agent closes that window; the recovered files
+  stay under File > Recover Documents.
+- **Quit**: the agent closes your documents and exits Fusion normally. It will
+  not quit if that would lose unsaved changes to a design, including unsaved
+  work that was already open before the agent started: the design is first
+  saved (as an .f3d file or to your Fusion cloud), or its changes are
+  discarded only if you choose that. Moving the camera is not a change. Cloud
+  uploads still in progress pause and resume the next time Fusion starts.
+
+To answer Fusion's dialogs, the terminal or agent app needs the macOS
+Accessibility permission (System Settings > Privacy & Security >
+Accessibility).
+
+On Windows you start and quit Fusion yourself; the agent checks that the
+bridge answers before it works.
 
 ## Requirements
 
-- macOS or Windows 10+ (Linux not supported in v0 — Fusion 360 has no Linux build)
+- macOS or Windows 10+ (Fusion 360 has no Linux build)
 - [`uv`](https://docs.astral.sh/uv/) — Python package manager. Install with:
   - macOS / Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`
   - Windows: `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`
@@ -64,11 +87,12 @@ in-process and returns results.
 
 ```
 Claude Code / Codex ──(CLI)──▶ Bridge add-in ──▶ Fusion API
-                            ◀──(JSON over UDS/TCP)──
+                            ◀──(JSON over a Unix socket or TCP)──
 ```
 
-State (paths, venv location, hash of `pyproject.toml`) lives in a state file
-managed by the setup workflow and verified by doctor.
+State (paths, the location of the plugin's Python environment, a hash of
+`pyproject.toml`) lives in a state file managed by the setup workflow and
+verified by doctor.
 
 Skills bundle general methods, API references, and reusable tools. Keep personal
 walkthroughs, model-specific scripts, CAD exports, and session records in the

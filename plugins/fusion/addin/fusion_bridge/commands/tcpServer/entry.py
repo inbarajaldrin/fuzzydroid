@@ -5,8 +5,15 @@
 All commands are marshaled to Fusion's main UI thread via CustomEvent,
 making it safe to call any Fusion API (including documents.open()).
 
+Every request may carry "timeout" (seconds, default 300): a command the main
+thread has not started by then is cancelled and never runs, and the reply says
+so ("error": "bridge_timeout", "cancelled": true).
+
 Commands:
   {"cmd": "ping"}
+  {"cmd": "record_baselines", "reason": "...", "scope": "all"|"active", "only_new_in_session": bool}
+  {"cmd": "model_changes"}
+  {"cmd": "close_documents", "discard_unsaved": bool}
   {"cmd": "get_document"}
   {"cmd": "list_projects"}
   {"cmd": "list_bodies"}
@@ -46,12 +53,17 @@ from pathlib import Path
 from types import ModuleType, FunctionType
 
 from ...lib import fusionAddInUtils as futil
+from ...lib import model_baseline
 from ... import config
 
 # ── Constants ────────────────────────────────────────────────────────────────
 
 CUSTOM_EVENT_ID = 'FusionBridgeRequestEvent'
 TIMER_INTERVAL = 0.2  # 200ms backup timer
+# Wire-protocol version, reported by ping. 2: per-request "timeout" with
+# cancellation, "startup_complete" in ping, and the model-baseline commands.
+PROTOCOL = 2
+DEFAULT_TIMEOUT = 300.0
 
 # Port range: try 8765-8775 (Chrome DevToolsActivePort pattern)
 PORT_RANGE_START = 8765
@@ -95,16 +107,38 @@ def _bind_with_fallback(server_socket, host='127.0.0.1'):
     raise OSError(f'All ports {PORT_RANGE_START}-{PORT_RANGE_END} are in use')
 
 
-def _write_discovery(info):
-    """Write the JSON discovery file describing the live endpoint."""
-    try:
+def _baseline_store():
+    return model_baseline.BaselineStore(_config_dir() / 'fusion_model_baselines.json')
+
+
+_discovery_lock = threading.Lock()
+_discovery_endpoint = None
+
+
+def _write_discovery(endpoint):
+    """Advertise the live endpoint, with this process's pid and startup state."""
+    global _discovery_endpoint
+    with _discovery_lock:
+        _discovery_endpoint = dict(endpoint)
+    _publish_discovery()
+
+
+def _publish_discovery():
+    """Write the discovery file atomically (a rename), so a watcher of the
+    folder sees each update as one event and never reads half a file."""
+    with _discovery_lock:
+        if _discovery_endpoint is None:
+            return
+        info = dict(_discovery_endpoint, pid=os.getpid(), protocol=PROTOCOL,
+                    startup_complete=_startup_complete.is_set())
         path = _discovery_json_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        info = dict(info)
-        info['pid'] = os.getpid()
-        path.write_text(json.dumps(info) + '\n')
-    except Exception:
-        pass
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + f'.{os.getpid()}.tmp')
+            tmp.write_text(json.dumps(info) + '\n')
+            os.replace(tmp, path)
+        except OSError as e:
+            futil.log(f'Fusion Bridge: could not write {path}: {e}', force_console=True)
 
 
 def _cleanup_discovery_files():
@@ -146,18 +180,45 @@ _fusion_context = {}
 # Persistent Python execution sessions
 _python_sessions = {}
 
+# Set once Fusion has finished starting (its startupCompleted event, or
+# already true when the add-in starts after startup).
+_startup_complete = threading.Event()
+
 
 # ── Work Item ────────────────────────────────────────────────────────────────
 
 
 class WorkItem:
-    """A unit of work to be executed on the main thread."""
-    __slots__ = ('data', 'result', 'done')
+    """A unit of work to be executed on the main thread.
+
+    `state` goes queued -> running, or queued -> cancelled when its caller's
+    timeout passes first; the lock makes that choice once, so a cancelled
+    item never runs.
+    """
+    __slots__ = ('data', 'result', 'done', 'state', 'lock')
 
     def __init__(self, data):
         self.data = data
         self.result = None
         self.done = threading.Event()
+        self.state = 'queued'
+        self.lock = threading.Lock()
+
+    def start(self):
+        """Main thread: claim the item. False if its caller already gave up."""
+        with self.lock:
+            if self.state != 'queued':
+                return False
+            self.state = 'running'
+            return True
+
+    def cancel(self):
+        """Caller thread: give up on the item. False if it already started."""
+        with self.lock:
+            if self.state != 'queued':
+                return False
+            self.state = 'cancelled'
+            return True
 
 
 # ── CustomEvent Handler (runs on main thread) ───────────────────────────────
@@ -180,6 +241,8 @@ def _drain_queue():
             item = _work_queue.get_nowait()
         except queue.Empty:
             break
+        if not item.start():
+            continue  # its caller timed out; it must not run
         try:
             item.result = _handle_command(item.data)
         except Exception as e:
@@ -195,12 +258,29 @@ def _drain_queue():
 # ── Dispatch (called from TCP background thread) ────────────────────────────
 
 
-def _dispatch_to_main_thread(data, timeout=300):
-    """Queue a command for main-thread execution. Blocks until done."""
+def _pong():
+    return {'status': 'ok', 'message': 'pong', 'bridge': 'fusion_bridge', 'pid': os.getpid(),
+            'protocol': PROTOCOL, 'startup_complete': _startup_complete.is_set()}
+
+
+def _request_timeout(data):
+    t = data.get('timeout', DEFAULT_TIMEOUT)
+    if isinstance(t, bool) or not isinstance(t, (int, float)) or t <= 0:
+        raise ValueError(f'"timeout" must be a positive number of seconds, not {t!r}')
+    return float(t)
+
+
+def _dispatch_to_main_thread(data):
+    """Queue a command for main-thread execution and wait for it, at most the
+    request's timeout. A command not started by then is cancelled."""
     # Fast path: ping doesn't need main thread
     cmd = data.get('cmd', '')
     if cmd == 'ping':
-        return {'status': 'ok', 'message': 'pong', 'bridge': 'fusion_bridge', 'pid': os.getpid()}
+        return _pong()
+    try:
+        timeout = _request_timeout(data)
+    except ValueError as e:
+        return {'status': 'error', 'error': 'bad_request', 'message': str(e)}
 
     item = WorkItem(data)
     _work_queue.put(item)
@@ -212,10 +292,15 @@ def _dispatch_to_main_thread(data, timeout=300):
     except Exception:
         pass  # backup timer will pick it up
 
-    if not item.done.wait(timeout=timeout):
-        return {'status': 'error', 'message': f'Timed out after {timeout}s waiting for main thread'}
-
-    return item.result
+    if item.done.wait(timeout=timeout):
+        return item.result
+    if item.cancel():
+        return {'status': 'error', 'error': 'bridge_timeout', 'cancelled': True,
+                'message': f"Fusion's main thread did not take '{cmd}' within {timeout:g}s; "
+                           f"it was cancelled and will not run."}
+    return {'status': 'error', 'error': 'bridge_timeout', 'cancelled': False,
+            'message': f"'{cmd}' started on Fusion's main thread but did not finish within "
+                       f"{timeout:g}s; it runs to completion."}
 
 
 # ── Backup Timer ─────────────────────────────────────────────────────────────
@@ -231,6 +316,40 @@ def _timer_loop():
                 app.fireCustomEvent(CUSTOM_EVENT_ID, '')
             except Exception:
                 pass
+
+
+# ── Fusion application events (run on the main thread) ──────────────────────
+
+_app_handlers = []  # (event, handler): kept referenced, removed on stop()
+
+
+def _add_app_handler(event, handler):
+    event.add(handler)
+    _app_handlers.append((event, handler))
+
+
+class StartupCompletedHandler(adsk.core.ApplicationEventHandler):
+    def __init__(self):
+        super().__init__()
+
+    def notify(self, args):
+        _startup_complete.set()
+        _publish_discovery()  # the folder event wakes a waiting `launch`
+
+
+class DocumentSavedHandler(adsk.core.DocumentEventHandler):
+    """A cloud save keeps the model, so it becomes the document's baseline."""
+
+    def __init__(self):
+        super().__init__()
+
+    def notify(self, args):
+        try:
+            model_baseline.record(_baseline_store(), args.document, adsk.fusion.Design.cast,
+                                  'cloud_save', os.getpid())
+        except Exception:
+            futil.log(f'Fusion Bridge: recording the baseline after a save failed:\n'
+                      f'{traceback.format_exc()}', force_console=True)
 
 
 # ── Entry Points ─────────────────────────────────────────────────────────────
@@ -254,6 +373,15 @@ def start():
     _event_handler = BridgeEventHandler()
     _custom_event.add(_event_handler)
     _handlers.append(_event_handler)  # prevent GC
+
+    # An add-in loaded at startup hears startupCompleted; one started by hand
+    # later finds startup already complete.
+    _startup_complete.clear()
+    if app.isStartupComplete:
+        _startup_complete.set()
+    else:
+        _add_app_handler(app.startupCompleted, StartupCompletedHandler())
+    _add_app_handler(app.documentSaved, DocumentSavedHandler())
 
     # Start backup timer thread
     _timer_thread = threading.Thread(target=_timer_loop, daemon=True)
@@ -292,6 +420,12 @@ def stop():
         _custom_event = None
         _event_handler = None
 
+    for event, handler in _app_handlers:
+        try:
+            event.remove(handler)
+        except Exception:
+            pass
+    _app_handlers.clear()
     _handlers.clear()
 
     # Close all server sockets
@@ -444,7 +578,13 @@ def _handle_command(data):
     cmd = data.get('cmd', '')
     try:
         if cmd == 'ping':
-            return {'status': 'ok', 'message': 'pong', 'bridge': 'fusion_bridge', 'pid': os.getpid()}
+            return _pong()
+        elif cmd == 'record_baselines':
+            return _cmd_record_baselines(data)
+        elif cmd == 'model_changes':
+            return _cmd_model_changes()
+        elif cmd == 'close_documents':
+            return _cmd_close_documents(data)
         elif cmd == 'get_document':
             return _cmd_get_document()
         elif cmd == 'list_projects':
@@ -553,7 +693,12 @@ def _cmd_export(data, fmt):
 
     mgr.execute(opts)
     size = os.path.getsize(path) if os.path.exists(path) else -1
-    return {'status': 'ok', 'path': path, 'size': size, 'document': doc.name}
+    if size <= 0:
+        return {'status': 'error', 'message': f'Fusion wrote no {fmt} file at {path}'}
+    # The export keeps the model as it is now, so it becomes the baseline.
+    baseline = model_baseline.record(_baseline_store(), doc, adsk.fusion.Design.cast,
+                                     f'export_{fmt}', os.getpid())
+    return {'status': 'ok', 'path': path, 'size': size, 'document': doc.name, 'baseline': baseline}
 
 
 def _cmd_open_file(data):
@@ -596,7 +741,9 @@ def _cmd_open_file(data):
         return {'status': 'error', 'message': f'File not found: {file_name}'}
 
     doc = app.documents.open(target)
-    return {'status': 'ok', 'opened': doc.name}
+    baseline = model_baseline.record(_baseline_store(), doc, adsk.fusion.Design.cast, 'open',
+                                     os.getpid(), only_new_in_session=True)
+    return {'status': 'ok', 'opened': doc.name, 'baseline': baseline}
 
 
 def _cmd_search_files(data):
@@ -657,6 +804,57 @@ def _cmd_exec_python(data):
         result['session_id'] = session_id
         result['session_vars'] = list(_python_sessions.get(session_id, {}).keys())
     return result
+
+
+def _cmd_record_baselines(data):
+    """Record the fingerprint of every open document (or the active one) as its baseline."""
+    app = adsk.core.Application.get()
+    reason = data.get('reason')
+    scope = data.get('scope', 'all')
+    if not isinstance(reason, str) or not reason:
+        return {'status': 'error', 'error': 'bad_request', 'message': '"reason" is required'}
+    if scope not in ('all', 'active'):
+        return {'status': 'error', 'error': 'bad_request', 'message': '"scope" is "all" or "active"'}
+    docs = list(app.documents) if scope == 'all' else [app.activeDocument]
+    store = _baseline_store()
+    only_new = bool(data.get('only_new_in_session'))
+    out = [model_baseline.record(store, d, adsk.fusion.Design.cast, reason, os.getpid(),
+                                 only_new_in_session=only_new)
+           for d in docs if d is not None]
+    return {'status': 'ok', 'documents': out}
+
+
+def _cmd_model_changes():
+    """Per open document: would closing it without saving lose a model change?"""
+    app = adsk.core.Application.get()
+    store = _baseline_store()
+    return {'status': 'ok', 'documents': [model_baseline.assess(store, d, adsk.fusion.Design.cast)
+                                          for d in app.documents]}
+
+
+def _cmd_close_documents(data):
+    """Close every document without saving, as one main-thread step.
+
+    Refuses, closing nothing, when a document would lose a model change and
+    "discard_unsaved" is not true; `refused` lists those documents.
+    """
+    discard = data.get('discard_unsaved')
+    if not isinstance(discard, bool):
+        return {'status': 'error', 'error': 'bad_request',
+                'message': '"discard_unsaved" must be true or false'}
+    app = adsk.core.Application.get()
+    store = _baseline_store()
+    docs = list(app.documents)
+    assessed = [model_baseline.assess(store, d, adsk.fusion.Design.cast) for d in docs]
+    at_risk = [a for a in assessed if a['would_lose_changes']]
+    if at_risk and not discard:
+        return {'status': 'ok', 'refused': at_risk, 'closed': [], 'failed': [],
+                'has_active_jobs': app.hasActiveJobs}
+    closed, failed = [], []
+    for d, a in zip(docs, assessed):
+        (closed if d.close(False) else failed).append(a)
+    return {'status': 'ok', 'refused': [], 'closed': closed, 'failed': failed,
+            'has_active_jobs': app.hasActiveJobs}
 
 
 def _cmd_get_bounding_box():

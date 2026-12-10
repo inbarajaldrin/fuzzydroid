@@ -38,5 +38,8 @@ Read the printed markdown table carefully and act on any failing row:
   may have been reinstalled.
 - **pyproject.toml drift** -> dependencies changed since last setup; run `setup.md`
   again to refresh the editable install.
-- **bridge not reachable** -> open Fusion 360 and confirm the `fusion_bridge` add-in
-  is loaded (Shift+S -> Add-Ins tab -> Run `fusion_bridge`).
+- **bridge not reachable** -> on macOS, run `fzd-fusion --json launch`. It starts Fusion
+  if it is not running and reports a typed error if the `fusion_bridge` add-in is not
+  loaded (`addin_not_loaded`: Shift+S -> Add-Ins tab -> Run `fusion_bridge`, tick Run on
+  Startup) or a dialog blocks it (`blocked_by_dialog`). On Windows, ask the user to
+  start Fusion and, if `fusion_bridge` is not running, to start it the same way.

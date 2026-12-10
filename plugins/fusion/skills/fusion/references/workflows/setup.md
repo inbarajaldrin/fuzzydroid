@@ -4,7 +4,7 @@ Run the fuzzydroid fusion plugin one-time setup.
 
 ## What this does
 
-1. Verifies platform (macOS or Windows only - Linux is not supported in v0).
+1. Verifies platform (macOS or Windows only - Linux is not supported: Fusion 360 has no Linux build).
 2. Verifies `uv` is installed.
 3. Creates `~/.local/share/fuzzydroid/fusion/venv` (or `%LOCALAPPDATA%\fuzzydroid\fusion\venv`) if missing.
 4. Editable-installs the bundled `lib/fuzzydroid_fusion/` into the venv.

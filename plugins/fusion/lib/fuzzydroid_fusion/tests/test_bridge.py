@@ -134,10 +134,11 @@ class TestSendCommand:
         monkeypatch.delenv("FUSION_BRIDGE_SOCKET", raising=False)
         monkeypatch.delenv("FUSION_BRIDGE_PORT", raising=False)
         monkeypatch.setattr("fuzzydroid_fusion._common.config_dir", lambda: tmp_path)
+        monkeypatch.setattr("fuzzydroid_fusion.core.lifecycle.fusion_pids", lambda: [])
         with patch.object(bridge, "resolve_endpoint", return_value=None):
             result = bridge.send_command({"cmd": "ping"})
         assert result["status"] == "error"
-        assert "not reachable" in result["message"]
+        assert result["error"] == "fusion_not_running"
 
 
 class TestDescribeEndpoint:

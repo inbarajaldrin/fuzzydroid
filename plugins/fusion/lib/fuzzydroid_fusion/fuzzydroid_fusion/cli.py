@@ -32,7 +32,10 @@ def _output(ctx: click.Context, result: dict) -> None:
     status = result.get("status", "unknown")
 
     if status == "error":
-        click.secho(f"  Error: {result.get('message', 'Unknown error')}", fg="red", err=True)
+        code = f" [{result['error']}]" if result.get("error") else ""
+        click.secho(f"  Error{code}: {result.get('message', 'Unknown error')}", fg="red", err=True)
+        if result.get("remedy"):
+            click.secho(f"  Remedy: {result['remedy']}", fg="yellow", err=True)
         return
 
     # Auto-format based on known response shapes
@@ -148,6 +151,70 @@ def ping(ctx: click.Context) -> None:
     """Check bridge connectivity."""
     result = bridge.ping()
     _output(ctx, result)
+    if result.get("status") == "error":
+        ctx.exit(1)
+
+
+# ── launch / quit ────────────────────────────────────────────────────────────
+
+
+def _run_lifecycle(ctx: click.Context, fn, **kwargs) -> None:
+    from fuzzydroid_fusion.core import lifecycle
+
+    try:
+        result = fn(**kwargs)
+    except lifecycle.LifecycleError as e:
+        _output(ctx, e.to_dict())
+        ctx.exit(1)
+        return
+    if ctx.obj.get("json_mode"):
+        _output(ctx, result)
+    else:
+        click.echo(json.dumps(result, indent=2))
+
+
+@cli.command()
+@click.option("--timeout", default=300.0, show_default=True,
+              help="Seconds to wait for Fusion to become ready.")
+@click.pass_context
+def launch(ctx: click.Context, timeout: float) -> None:
+    """Start Fusion in the background and wait until the bridge can run commands (macOS).
+
+    Adopts a Fusion that is already running, and closes "Recovered Documents"
+    keeping every file. Fails with a typed error naming what blocks Fusion.
+    """
+    from fuzzydroid_fusion.core import lifecycle
+
+    _run_lifecycle(ctx, lifecycle.launch, timeout=timeout)
+
+
+@cli.command("quit")
+@click.option("--wait-uploads", is_flag=True, default=False,
+              help="Wait for queued cloud uploads to finish before quitting, "
+                   "instead of pausing them until the next launch.")
+@click.option("--upload-timeout", default=600.0, show_default=True,
+              help="With --wait-uploads: seconds to wait for uploads.")
+@click.option("--timeout", default=180.0, show_default=True,
+              help="Seconds to wait for Fusion to exit after its Exit command.")
+@click.option("--discard-unsaved", is_flag=True, default=False,
+              help="Close the documents quit would otherwise refuse to close, discarding "
+                   "their unsaved changes.")
+@click.pass_context
+def quit_cmd(ctx: click.Context, wait_uploads: bool, upload_timeout: float, timeout: float,
+             discard_unsaved: bool) -> None:
+    """Close every document without saving, then exit Fusion normally (macOS).
+
+    Refuses (model_changed), closing nothing, when closing would lose a model
+    change; a camera pan is no change. Save those documents as .f3d or to the
+    cloud, or pass --discard-unsaved to discard the changes deliberately.
+    Queued cloud uploads are paused until the next launch. Fails with a typed
+    error if Fusion will not quit.
+    """
+    from fuzzydroid_fusion.core import lifecycle
+
+    _run_lifecycle(ctx, lifecycle.quit, wait_uploads=wait_uploads,
+                   upload_timeout=upload_timeout, timeout=timeout,
+                   discard_unsaved=discard_unsaved)
 
 
 # ── project group ────────────────────────────────────────────────────────────
@@ -385,8 +452,10 @@ def export_urdf(
     if robot_name:
         overrides["ROBOT_NAME"] = robot_name
     result = _run_export_script("export_urdf.py", path, overrides)
-    if result.get("status") == "ok":
+    if result.get("status") == "ok" and not (result.get("output") or "").startswith("ERROR:"):
         result.setdefault("path", path)
+        # The export keeps the model as it is now, so it becomes the baseline.
+        result["baseline"] = bridge.record_baseline("export_urdf")
     _output(ctx, result)
 
 
@@ -492,6 +561,7 @@ def exec_cmd(ctx: click.Context, code: Optional[str], session_id: Optional[str],
 _REPL_COMMANDS = {
     "help":                "Show this help message",
     "ping":                "Check bridge connectivity",
+    "launch":              "Start Fusion and wait until the bridge is ready",
     "project list":        "List all projects",
     "project open":        "Open a file (--project NAME --file NAME [--folder ...])",
     "project search":      "Search files in cloud (--term TERM)",
@@ -510,7 +580,7 @@ _REPL_COMMANDS = {
     "api online":          "Fetch online docs (--class CLASS [--member MEMBER])",
     "api clear":           "Clear stored API context",
     "exec CODE":           "Execute Python in Fusion runtime",
-    "quit / exit":         "Exit the REPL",
+    "quit / exit":         "Exit the REPL (Fusion keeps running; `fzd-fusion quit` quits it)",
 }
 
 

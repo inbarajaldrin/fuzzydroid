@@ -102,7 +102,7 @@ def run_setup(
 
     if os_name == "linux":
         msg = (
-            "Linux is not supported in fusion v0. "
+            "Linux is not supported: Fusion 360 has no Linux build. "
             "Please open an issue at https://github.com/inbarajaldrin/fuzzydroid/issues"
         )
         log.error(msg)

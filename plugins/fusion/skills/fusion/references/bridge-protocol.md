@@ -1,10 +1,11 @@
 # Fusion Bridge — Wire Protocol
 
 Reference for the protocol between the CLI and the `fusion_bridge` add-in.
-Transport: Unix domain socket on macOS/Linux (~/.config/fuzzydroid/fusion_bridge.sock),
-TCP 127.0.0.1:8765-8775 on Windows. The live endpoint is
-advertised in ~/.config/fuzzydroid/fusion_bridge.json; clients verify it with a
-signed ping before trusting it.
+Transport: Unix domain socket on macOS (`~/.config/fuzzydroid/fusion_bridge.sock`),
+TCP 127.0.0.1:8765-8775 on Windows. The live endpoint is advertised in
+`fusion_bridge.json` in the fuzzydroid config folder (`~/.config/fuzzydroid` on
+macOS, `%APPDATA%\fuzzydroid` on Windows); clients ping it before trusting it,
+and accept only a reply carrying `"bridge": "fusion_bridge"`.
 Agents normally never see this layer — they call the CLI, which serialises to JSON
 and sends here. Documented for: low-level debugging, writing custom clients, and
 understanding why certain failures look the way they do.
@@ -45,25 +46,60 @@ No streaming, no keepalive, no pipelining. Each call is a fresh connection.
 ## Request format
 
 ```json
-{"cmd": "<command_name>", "key1": "value1", "key2": ...}
+{"cmd": "<command_name>", "timeout": 300, "key1": "value1", "key2": ...}
 ```
+
+`timeout` (seconds, default 300) bounds how long the bridge waits for Fusion's
+main thread. A command the main thread has not started by then is cancelled
+and never runs; the reply is
+`{"status": "error", "error": "bridge_timeout", "cancelled": true}`. A command
+that started but did not finish in time runs to completion, and the reply says
+`"cancelled": false`. The CLI sends its own timeout with every command and
+waits a few seconds longer for this reply.
+
+## Protocol version
+
+`ping` reports `protocol`. Version 2 adds the request `timeout` with
+cancellation, `startup_complete` in `ping` and in the discovery file, and the
+model-baseline commands. `launch` and `quit` refuse an older add-in with
+`bridge_outdated`; Fusion loads the add-in only when it starts.
 
 ## Response format
 
 ```json
-{"status": "ok", "data": ...}
-{"status": "error", "message": "<description>"}
+{"status": "ok", ...}
+{"status": "error", "message": "<description>", ...}
 ```
 
-The `status` field is always present. Other top-level fields depend on the command.
+`status` is always present; the other top-level fields depend on the command
+(see the tables below and "Errors").
 
-## Supported commands (19)
+## Supported commands (22)
 
 ### Connectivity
 
 | Command | Payload | Returns |
 |---|---|---|
-| `ping` | `{}` | `{"status": "ok", "message": "pong", "pid": <fusion_pid>}` |
+| `ping` | `{}` | `{"status": "ok", "message": "pong", "bridge": "fusion_bridge", "pid": <fusion_pid>, "protocol": 2, "startup_complete": <bool>}` |
+
+`ping` is answered off the main thread, so it works while a dialog blocks
+Fusion. `startup_complete` turns true when Fusion fires `startupCompleted` (or
+is already true when the add-in is started by hand later); the add-in then
+rewrites its discovery file, so a client watching that folder hears it.
+
+### Model baselines
+
+`quit` uses these commands. The add-in keeps one model-fingerprint baseline per
+document, keyed by `Document.creationId`, in `fusion_model_baselines.json` in
+the config folder. It records one on `record_baselines`, `open_file`, every
+`export_*`, and Fusion's `documentSaved` event. What a fingerprint covers and
+when a document counts as changed: `references/lifecycle.md`.
+
+| Command | Payload | Returns |
+|---|---|---|
+| `record_baselines` | `{"reason": "...", "scope": "all"\|"active", "only_new_in_session": bool}` | `documents`: what was recorded per document |
+| `model_changes` | `{}` | `documents`: per document `verdict` (`unchanged`, `changed`, `unsaved_when_first_seen`, `no_baseline`, `not_a_design`, `unreadable`), `changed` sections, `baseline` and `current` summaries, `would_lose_changes` |
+| `close_documents` | `{"discard_unsaved": bool}` | Closes every document without saving in one main-thread step, or none: `refused` lists documents that would lose changes when `discard_unsaved` is false |
 
 ### Project / file operations
 
@@ -79,11 +115,11 @@ The `status` field is always present. Other top-level fields depend on the comma
 
 | Command | Payload | Returns |
 |---|---|---|
-| `get_document` | `{}` | `{name, path, units, isSaved}` for the active doc |
-| `list_bodies` | `{}` | All BRep bodies in the active design |
-| `list_components` | `{}` | All component occurrences |
-| `get_bounding_box` | `{}` | `{min: [x,y,z], max: [x,y,z]}` in **cm** |
-| `get_timeline` | `{}` | The design's feature history |
+| `get_document` | `{}` | `name` of the active document, `bodies` (root component body count), `components` (occurrence count) |
+| `list_bodies` | `{}` | `bodies`: names of the root component's bodies |
+| `list_components` | `{}` | `components`: names of every occurrence |
+| `get_bounding_box` | `{}` | `{"min": {"x", "y", "z"}, "max": {"x", "y", "z"}}` in **cm** |
+| `get_timeline` | `{}` | `count` and `items`: the design's feature history |
 
 ### Export
 
@@ -92,6 +128,8 @@ The `status` field is always present. Other top-level fields depend on the comma
 | `export_step` | `{"path": "..."}` | Export active design as STEP |
 | `export_stl` | `{"path": "..."}` | Export active design as STL — **mm units** |
 | `export_f3d` | `{"path": "..."}` | Export as F3D archive |
+
+Each returns `path`, `size`, `document`, and `baseline` (what was recorded).
 
 URDF and USD are not single bridge commands — they're orchestrated client-side by
 the CLI, which runs `scripts/export_urdf.py` (URDF) or `scripts/export_usd.py`
@@ -116,18 +154,27 @@ the CLI, which runs `scripts/export_urdf.py` (URDF) or `scripts/export_usd.py`
  "args": [[0,0,0], [1,0,0]]}
 ```
 
-## Error handling
+## Errors
 
-All errors arrive as `{"status": "error", "message": "..."}`. Common shapes:
+Every error reply has `"status": "error"` and a `message`. Errors with a known
+cause also carry an `error` code:
 
-- **Connection refused** — Fusion isn't running, or the `fusion_bridge` add-in
-  isn't loaded. Tell the user; point them at `workflows/doctor.md`.
-- **`{"status": "error", "message": "No active document"}`** — they need to open
-  a file first.
-- **`{"status": "error", "message": "Command 'X' not recognised"}`** — typo in
-  the JSON `cmd` field, or the bridge add-in is older than the CLI.
-- Python exceptions raised inside `exec_python` come back as
-  `{"status": "error", "message": str(exc), "traceback": "..."}`.
+| `error` | Set by | Meaning |
+|---|---|---|
+| `bad_request` | add-in | A bad `timeout`, or a missing or invalid field of `record_baselines` or `close_documents` |
+| `bridge_timeout` | add-in | Fusion's main thread did not take or finish the command in time; `cancelled` says whether it ran (see "Request format") |
+| `bridge_timeout` | client | The add-in never answered; `cancelled` is null |
+| `fusion_not_running`, `bridge_not_loaded` | client | No endpoint answered the verifying ping; `remedy` says what to do |
+
+Other errors carry only `message`:
+
+- `Unknown command: <cmd>`: a typo in `cmd`, or an add-in older than the CLI.
+- A command's own failure, such as `No active design` or `Project not found: <name>`.
+- An exception inside a command handler, which adds `traceback`.
+- `Connection error (<endpoint>): ...`: the client's connection failed mid-command.
+
+Code run by `exec_python` that raises is not an error reply: the reply is `ok`,
+and its `output` starts with `ERROR:` followed by the traceback.
 
 ## Environment variables
 
@@ -136,7 +183,7 @@ All errors arrive as `{"status": "error", "message": "..."}`. Common shapes:
 | `FUSION_BRIDGE_SOCKET` | auto-discover | CLI |
 | `FUSION_BRIDGE_HOST` | `127.0.0.1` | CLI |
 | `FUSION_BRIDGE_PORT` | auto-discover | CLI |
-| `FUSION_BRIDGE_TIMEOUT` | `120` (seconds) | CLI |
+| `FUSION_BRIDGE_TIMEOUT` | `300` (seconds) | CLI |
 | `CLAUDE_PLUGIN_ROOT` | (unset) | CLI's URDF export to locate `scripts/export_urdf.py` |
 
 ## Add-in location

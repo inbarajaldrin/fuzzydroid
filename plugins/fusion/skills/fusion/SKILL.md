@@ -59,17 +59,43 @@ the missing dependency when it is unavailable rather than inventing its tools.
 
 1. `~/.config/fuzzydroid/fusion.toml` exists → plugin is installed. Otherwise
    load `references/workflows/setup.md` and follow the setup workflow.
-2. Fusion 360 is running with the `fusion_bridge` add-in loaded. Verify with:
-   ```bash
-   ~/.local/share/fuzzydroid/fusion/venv/bin/fzd-fusion --json ping
-   ```
-   If the response is `{"status":"ok","message":"pong",...}` → green light.
-   If connection refused → tell user to open Fusion (`Shift+S → Add-Ins → Run
-   fusion_bridge`), and load `references/workflows/doctor.md` for a full diagnostic.
+2. Fusion is running with the `fusion_bridge` add-in ready.
+   - On macOS, run:
+     ```bash
+     ~/.local/share/fuzzydroid/fusion/venv/bin/fzd-fusion --json launch
+     ```
+     It starts Fusion if needed, adopts it if it is already running, and returns
+     once the bridge can run commands. See "Starting and stopping Fusion" below.
+   - On Windows, `launch` and `quit` are unavailable. Ask the user to start
+     Fusion and tell you when it has finished starting, then run
+     `fzd-fusion --json ping`.
+
+## Starting and stopping Fusion
+
+On macOS, `fzd-fusion --json launch` and `fzd-fusion --json quit` are the only way to
+start and stop Fusion; on Windows the user starts and quits it. Never start Fusion with
+`open` or a Dock click, never quit it with AppleScript, and never kill it (`kill`,
+`pkill`, Activity Monitor): a signal shows the user a crash dialog and leaves their work
+in Fusion's Recovered Documents list.
+
+- `launch` starts Fusion in the background, or adopts the one running, and returns once
+  the bridge answers. It closes a Recovered Documents window with **Close**, which keeps
+  every file.
+- `quit` closes every document without saving, then exits Fusion, but refuses with
+  `model_changed` when closing would lose a model change: one made since fzd-fusion last
+  recorded the document, unsaved work it already held when fzd-fusion first saw it, or
+  changes to a document fzd-fusion never recorded (camera moves don't count). Save each as .f3d (`export f3d`) or to the cloud, or
+  rerun with `--discard-unsaved`; for the user's work, the user chooses which. Run
+  `quit` when your Fusion work is done.
+- When either returns an `error`, load `references/lifecycle.md` and act on that code's
+  row. It also explains every field of their results.
 
 ## Hard rules (non-negotiable)
 
 1. **Always `--json ping` before assuming the bridge is alive.** Cheap, decisive.
+   Its error says which case you are in, `fusion_not_running` or
+   `bridge_not_loaded` (Fusion is up without the add-in), and its `remedy` says
+   what to do on this platform.
 2. **Never call the Fusion API from a background thread.** The bridge marshals to
    the main UI thread for you — go through the CLI, not around it.
 3. **Always pass `--json`** when calling the CLI as an agent. The human-readable
@@ -78,8 +104,12 @@ the missing dependency when it is unavailable rather than inventing its tools.
    Never `/tmp/` unless the user explicitly asks.
 5. **Screenshots use the Fusion API** (`activeViewport.saveAsImageFile`) — the
    bridge is the authoritative path.
-6. **For any failure mode**, the diagnostic is `references/workflows/doctor.md`. Don't try to
-   restart anything manually.
+6. **On macOS, start and stop Fusion only with `launch` and `quit`; on Windows
+   the user does.** Never kill it yourself; only `quit` force-stops, and only a
+   Fusion that already shut down cleanly and hung.
+7. **A failure with a typed `error` carries a `remedy`: follow it.** For a
+   failure without one, the diagnostic is `references/workflows/doctor.md`.
+   Don't try to restart anything manually.
 
 ## Routing user intent to CLI calls
 
@@ -89,6 +119,8 @@ Common intent → command mappings:
 | User says | You run |
 |---|---|
 | "is Fusion alive / connected?" | `fzd-fusion --json ping` |
+| "open / start Fusion" | `fzd-fusion --json launch` (macOS; on Windows the user starts it) |
+| "close / quit Fusion", or your Fusion work is done | `fzd-fusion --json quit` (macOS; closes documents without saving; refuses with `model_changed` if that would lose a model change) |
 | "list my projects" | `fzd-fusion --json project list` |
 | "find the SCARA arm" | `fzd-fusion --json project find --term "scara"` |
 | "open the SCARA arm" | First `project find`, present candidates if ambiguous, then `project open --project ... --file ...` |
@@ -205,7 +237,10 @@ inside any computation.
 
 ## When things break
 
-1. **Bridge unreachable** — `references/workflows/doctor.md`. Tells you exactly which check failed.
+1. **Bridge unreachable** — follow the `remedy` of `fusion_not_running` or `bridge_not_loaded`;
+   if the bridge still does not answer, `references/workflows/doctor.md` tells you exactly which
+   check failed. **`ping` answers but `exec` hangs**: a dialog blocks Fusion's main thread;
+   on macOS `launch` names it, on Windows ask the user what Fusion shows.
 2. **`doctor` says "addin symlink missing"** — Fusion was reinstalled. Re-run `references/workflows/setup.md`.
 3. **`doctor` says "pyproject drift"** — dependencies changed since setup. Re-run `references/workflows/setup.md`.
 4. **`doctor` says "editable install: venv bound to … but plugin_root expects …"** — the venv's editable install is pointing at an old cache directory (typically after `claude plugin marketplace remove + add` swapped the source). Re-run `references/workflows/setup.md` to rebind the venv to the current `${CLAUDE_PLUGIN_ROOT}`.
@@ -220,7 +255,8 @@ inside any computation.
   measurement, verification) and the browser viewer reference live in
   `references/workflows/cad-to-urdf/workflow.md`.
 - `references/cli-commands.md` — Every CLI subcommand with example invocations.
-- `references/bridge-protocol.md` — bridge wire format (UDS/TCP) and the 19 bridge commands.
+- `references/lifecycle.md` — How `launch` and `quit` work, their result fields, and the action for each `error` they return.
+- `references/bridge-protocol.md` — bridge wire format (Unix socket or TCP) and every bridge command.
   Only needed when debugging at the protocol layer.
 - `references/cad-generation.md` — Recipe for natural-language → parametric
   Python → Fusion design generation. Includes the geometry-technique selection

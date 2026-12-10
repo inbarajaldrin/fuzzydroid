@@ -11,23 +11,31 @@ config_dir/fusion_bridge.json describing the live endpoint:
     {"transport": "tcp", "host": "127.0.0.1", "port": 8766, "pid": 123}
 
 This client resolves the endpoint in priority order (env overrides, discovery
-file, default UDS path, TCP port scan), and VERIFIES every candidate with a
-signed ping before trusting it — a stale discovery file or a foreign process
-squatting the port is skipped, not mistaken for the bridge.
+file, default UDS path, TCP port scan), and verifies every candidate with a
+ping before trusting it: only a reply carrying "bridge": "fusion_bridge"
+counts, so a stale discovery file or a foreign process squatting the port is
+skipped, not mistaken for the bridge.
 
-Protocol: newline-delimited JSON.
-    Send: {"cmd": "ping"}\n
-    Recv: {"status": "ok", "message": "pong", "bridge": "fusion_bridge", "pid": 12345}\n
+Protocol: newline-delimited JSON, one request and one reply per connection;
+skills/fusion/references/bridge-protocol.md documents it.
 """
 
 import json
 import os
 import socket
+import sys
 from pathlib import Path
 from typing import Any, Optional
 
 TCP_PORT_RANGE = range(8765, 8776)
 VERIFY_TIMEOUT = 2  # seconds; endpoint probes must fail fast
+# The add-in protocol this client speaks; ping reports the add-in's. Version 2
+# cancels a command its caller's timeout outran, reports startup state, and adds
+# the model-baseline commands.
+PROTOCOL = 2
+# The add-in answers a timed-out request itself; the socket waits this much
+# longer, so the add-in's answer (cancelled or not) arrives first.
+REPLY_GRACE = 5.0
 
 
 # ── Endpoint resolution ──────────────────────────────────────────────────────
@@ -163,38 +171,36 @@ def _get_timeout() -> int:
 
 # ── Low-level transport ──────────────────────────────────────────────────────
 
-def send_command(cmd_dict: dict) -> dict:
+def send_command(cmd_dict: dict, timeout: Optional[float] = None) -> dict:
     """Send a JSON command to the Fusion bridge and return the parsed response.
 
     Opens a new connection per call (short-lived, matches bridge protocol).
     Resolves + verifies the endpoint on every call, so a bridge that moved
     (Fusion restarted, port changed) is found again without client restarts.
 
+    The timeout travels with the command: the add-in cancels a command that
+    Fusion's main thread has not started by then, so a command never runs
+    after its caller gave up.
+
     Args:
         cmd_dict: Command payload — must contain a "cmd" key.
+        timeout: Seconds to wait for the reply (default FUSION_BRIDGE_TIMEOUT).
 
     Returns:
         dict with at minimum a "status" key ("ok" or "error").
     """
     endpoint = resolve_endpoint()
     if endpoint is None:
-        return {
-            "status": "error",
-            "message": (
-                "Fusion bridge not reachable (checked env overrides, discovery "
-                "file, default socket, and TCP ports 8765-8775). "
-                "Load the fusion_bridge add-in in Fusion 360 first "
-                "(Shift+S -> Add-Ins -> fusion_bridge -> Run)."
-            ),
-        }
+        return unreachable_error()
 
-    timeout = _get_timeout()
+    if timeout is None:
+        timeout = _get_timeout()
     try:
-        sock = _open_socket(endpoint, timeout=timeout)
+        sock = _open_socket(endpoint, timeout=timeout + REPLY_GRACE)
     except OSError as e:
         return {"status": "error", "message": f"Connection error ({describe_endpoint(endpoint)}): {e}"}
     try:
-        payload = json.dumps(cmd_dict) + "\n"
+        payload = json.dumps(dict(cmd_dict, timeout=timeout)) + "\n"
         sock.sendall(payload.encode("utf-8"))
         buf = b""
         while True:
@@ -208,9 +214,15 @@ def send_command(cmd_dict: dict) -> dict:
     except socket.timeout:
         return {
             "status": "error",
+            "error": "bridge_timeout",
+            "cancelled": None,  # the add-in never answered, so whether it ran is unknown
             "message": (
-                f"Fusion bridge timed out after {timeout}s. Cloud operations "
-                "(search, open) can be slow — try increasing FUSION_BRIDGE_TIMEOUT."
+                f"Fusion bridge did not answer within {timeout + REPLY_GRACE:g}s. Cloud operations "
+                "(search, open) can be slow — try increasing FUSION_BRIDGE_TIMEOUT. "
+                "If `ping` answers but other commands hang, a Fusion dialog is "
+                "blocking its main thread: "
+                + ("run `fzd-fusion launch`, which reports it." if sys.platform == "darwin"
+                   else "ask the user what Fusion shows.")
             ),
         }
     except Exception as e:
@@ -220,6 +232,41 @@ def send_command(cmd_dict: dict) -> dict:
             sock.close()
         except OSError:
             pass
+
+
+def unreachable_error() -> dict:
+    """The error for "no bridge answered", saying whether Fusion is running at all."""
+    from fuzzydroid_fusion.core import lifecycle
+
+    checked = ("checked env overrides, discovery file, default socket, and TCP "
+               "ports 8765-8775")
+    # `launch` runs on macOS only; elsewhere the user starts Fusion.
+    on_macos = sys.platform == "darwin"
+    load_addin = ("in Fusion, Shift+S -> Add-Ins -> fusion_bridge -> Run (tick Run on "
+                  "Startup), or run the doctor workflow.")
+    pids = lifecycle.fusion_pids()
+    if not pids:
+        return {
+            "status": "error",
+            "error": "fusion_not_running",
+            "message": f"Fusion is not running ({checked}).",
+            "remedy": ("Start it with `fzd-fusion launch`, which waits until the bridge is ready."
+                       if on_macos else
+                       "Ask the user to start Fusion, then ping again once it has finished "
+                       "starting."),
+        }
+    return {
+        "status": "error",
+        "error": "bridge_not_loaded",
+        "message": (f"Fusion is running (pid {', '.join(map(str, pids))}) but the fusion_bridge "
+                    f"add-in is not answering ({checked})."),
+        "pid": pids[0],
+        "remedy": ("If Fusion is still starting, run `fzd-fusion launch`: it waits for the "
+                   "bridge and reports what blocks it. Otherwise the add-in is not loaded: "
+                   + load_addin if on_macos else
+                   "If Fusion is still starting, ping again once it has finished. Otherwise "
+                   "ask the user to load the add-in: " + load_addin),
+    }
 
 
 # ── High-level commands ──────────────────────────────────────────────────────
@@ -345,6 +392,16 @@ def online_docs(class_name: str, member_name: Optional[str] = None) -> dict:
     if member_name:
         cmd["member_name"] = member_name
     return send_command(cmd)
+
+
+def record_baseline(reason: str) -> dict:
+    """Record the active document's model fingerprint as its baseline.
+
+    Call it after anything that keeps the model as it is, such as an export
+    run through `exec_python`; `quit` closes a document without saving only
+    when its model still matches its baseline.
+    """
+    return send_command({"cmd": "record_baselines", "reason": reason, "scope": "active"})
 
 
 def clear_context() -> dict:
