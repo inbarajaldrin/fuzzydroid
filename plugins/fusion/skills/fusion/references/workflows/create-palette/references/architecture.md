@@ -3,7 +3,7 @@
 ```
 ┌────────────────────────── Fusion 360 process ─────────────────────────┐
 │  fusion_bridge add-in                    Palette (ui.palettes.add)    │
-│  UDS ~/.config/fuzzydroid/…sock ◀─┐      = embedded Chromium showing  │
+│  socket (macOS) / named pipe    ◀─┐      = embedded Chromium showing  │
 │  exec_python → MAIN thread        │      http://127.0.0.1:<port>/     │
 └───────────────────────────────────┼──────────────▲────────────────────┘
                                     │              │ fetch / SSE
@@ -16,15 +16,18 @@
 ```
 
 Why this shape (vs `adsk.fusionSendData` palette↔add-in events): the page is a
-plain web app — no Fusion-side JS bus, works in external browsers and over
-Tailscale, agents get the same API for free, and the server restarts without
-touching Fusion.
+plain web app — no Fusion-side JS bus, works in external browsers and from
+other machines you expose it to, agents get the same API for free, and the
+server restarts without touching Fusion.
 
 ## Bridge contract (what the server may send)
 
-Newline-delimited JSON to the socket advertised in
-`~/.config/fuzzydroid/fusion_bridge.json` (UDS on macOS, TCP 8765-8775 on
-Windows). The two commands panels need:
+Newline-delimited JSON to the endpoint advertised in `fusion_bridge.json` in
+the fuzzydroid config folder (a Unix socket on macOS, a named pipe on
+Windows, opened through the `winpipe.py` scaffolded beside `panel.py`: only
+a bridge pipe of this computer, owned by the account its name carries, with
+the bridge's access list). The
+two commands panels need:
 
 - `{"cmd": "exec_python", "code": "..."}` → `{"status": "ok", "output": "<stdout>"}`.
   Code runs on Fusion's MAIN thread (CustomEvent marshaling — the Fusion API is

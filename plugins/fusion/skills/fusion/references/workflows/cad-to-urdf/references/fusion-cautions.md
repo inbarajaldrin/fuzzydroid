@@ -184,7 +184,7 @@ consecutive boots.
 RECOVERY (no restart needed): re-register the event ON the main thread via the Text
 Commands palette (Py mode) — activate Fusion, focus the palette input, run:
 
-    import sys; m=[v for k,v in sys.modules.items() if k.endswith('tcpServer.entry')][0]; a=m.adsk.core.Application.get(); a.unregisterCustomEvent(m.CUSTOM_EVENT_ID); ev=a.registerCustomEvent(m.CUSTOM_EVENT_ID); h=m.BridgeEventHandler(); ev.add(h); m._handlers.append(h); m._custom_event=ev; m.futil.log('bridge event re-registered', force_console=True)
+    import sys; m=[v for k,v in sys.modules.items() if k.endswith('bridgeServer.entry')][0]; a=m.adsk.core.Application.get(); a.unregisterCustomEvent(m.CUSTOM_EVENT_ID); ev=a.registerCustomEvent(m.CUSTOM_EVENT_ID); h=m.BridgeEventHandler(); ev.add(h); m._handlers.append(h); m._custom_event=ev; m.futil.log('bridge event re-registered', force_console=True)
 
 exec returns immediately afterwards (and any queued work drains). The palette runs on
 the main thread, which is exactly why it can fix what the socket thread cannot.

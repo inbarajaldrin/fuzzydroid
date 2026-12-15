@@ -4,10 +4,11 @@ Entry point for the CLI. Provides commands for project management, design
 inspection, export, API calls, Python execution, and an interactive REPL.
 
 Architecture:
-    CLI (this file) -> core.bridge -> UDS/TCP -> fusion_bridge add-in -> Fusion API
+    CLI (this file) -> core.bridge -> Unix socket / named pipe -> fusion_bridge add-in -> Fusion API
 """
 
 import json
+import math
 import os
 import re
 import shlex
@@ -18,7 +19,7 @@ from typing import Optional
 import click
 
 from fuzzydroid_fusion import __version__
-from fuzzydroid_fusion.core import bridge
+from fuzzydroid_fusion.core import bridge, names
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -100,6 +101,13 @@ def _format_human(result: dict) -> None:
     click.echo()
 
 
+def _report(ctx: click.Context, result: dict) -> None:
+    """Print `result`; exit 1 if it is an error."""
+    _output(ctx, result)
+    if result.get("status") == "error":
+        ctx.exit(1)
+
+
 def _check_result(result: dict) -> bool:
     """Return True if result indicates success, False on error."""
     return result.get("status") != "error"
@@ -111,18 +119,18 @@ def _check_result(result: dict) -> bool:
 @click.group(invoke_without_command=True)
 @click.option("--json", "json_mode", is_flag=True, default=False,
               help="Output machine-readable JSON.")
-@click.option("--host", default=None, help="Bridge TCP host (default: auto-discover).")
-@click.option("--port", default=None, type=int, help="Bridge TCP port (default: auto-discover).")
 @click.option("--socket", "socket_path", default=None,
               help="Bridge Unix socket path (default: auto-discover).")
+@click.option("--pipe", "pipe_name", default=None,
+              help="Bridge named pipe on Windows (default: auto-discover).")
 @click.version_option(version=__version__, prog_name="fzd-fusion")
 @click.pass_context
-def cli(ctx: click.Context, json_mode: bool, host: Optional[str], port: Optional[int],
-        socket_path: Optional[str]) -> None:
+def cli(ctx: click.Context, json_mode: bool, socket_path: Optional[str],
+        pipe_name: Optional[str]) -> None:
     """fzd-fusion — Control Fusion 360 from the command line.
 
-    The bridge endpoint is auto-discovered (discovery file, default Unix
-    socket, TCP port scan); --socket / --host / --port override it.
+    The bridge endpoint is auto-discovered (discovery file, then the default
+    Unix socket, or on Windows the named pipe); --socket / --pipe override it.
 
     Run without a subcommand to enter interactive REPL mode.
     """
@@ -130,12 +138,10 @@ def cli(ctx: click.Context, json_mode: bool, host: Optional[str], port: Optional
     ctx.obj["json_mode"] = json_mode
 
     # Overrides flow to the bridge module via env vars
+    if pipe_name:
+        os.environ["FUSION_BRIDGE_PIPE"] = pipe_name
     if socket_path:
         os.environ["FUSION_BRIDGE_SOCKET"] = socket_path
-    if host:
-        os.environ["FUSION_BRIDGE_HOST"] = host
-    if port:
-        os.environ["FUSION_BRIDGE_PORT"] = str(port)
 
     # If no subcommand given, enter REPL
     if ctx.invoked_subcommand is None:
@@ -157,14 +163,49 @@ def ping(ctx: click.Context) -> None:
 
 # ── launch / quit ────────────────────────────────────────────────────────────
 
+# A week: longer than any wait for Fusion, short enough for every clock.
+MAX_SECONDS = 7 * 24 * 3600.0
 
-def _run_lifecycle(ctx: click.Context, fn, **kwargs) -> None:
-    from fuzzydroid_fusion.core import lifecycle
+
+class Seconds(click.ParamType):
+    """A positive, finite number of seconds: never inf or nan, which no
+    deadline can hold."""
+
+    name = "seconds"
+
+    def convert(self, value, param, ctx):
+        try:
+            seconds = float(value)
+        except (TypeError, ValueError):
+            self.fail(f"{value!r} is not a number of seconds", param, ctx)
+        if not (math.isfinite(seconds) and 0 < seconds <= MAX_SECONDS):
+            self.fail(f"{value!r} is not a number of seconds between 0 and {MAX_SECONDS:.0f}",
+                      param, ctx)
+        return seconds
+
+
+SECONDS = Seconds()
+
+
+def _run_lifecycle(ctx: click.Context, fn, args: list, budget: float, **kwargs) -> None:
+    """Run `launch` or `quit` (`fn`), here or, on Windows outside the user's
+    desktop, handed off to it (core.handoff) as `fzd-fusion --json <args>`,
+    given `budget` seconds."""
+    from fuzzydroid_fusion.core import handoff, lifecycle
 
     try:
+        if handoff.needed():
+            result, code = handoff.run(["--json", *args], budget)
+            _output(ctx, result)
+            ctx.exit(code)
+            return
         result = fn(**kwargs)
     except lifecycle.LifecycleError as e:
         _output(ctx, e.to_dict())
+        ctx.exit(1)
+        return
+    except lifecycle.PlatformError as e:
+        _output(ctx, lifecycle.LifecycleError(e.code, e.message, e.remedy).to_dict())
         ctx.exit(1)
         return
     if ctx.obj.get("json_mode"):
@@ -174,27 +215,28 @@ def _run_lifecycle(ctx: click.Context, fn, **kwargs) -> None:
 
 
 @cli.command()
-@click.option("--timeout", default=300.0, show_default=True,
+@click.option("--timeout", type=SECONDS, default=300.0, show_default=True,
               help="Seconds to wait for Fusion to become ready.")
 @click.pass_context
 def launch(ctx: click.Context, timeout: float) -> None:
-    """Start Fusion in the background and wait until the bridge can run commands (macOS).
+    """Start Fusion in the background and wait until the bridge can run commands.
 
     Adopts a Fusion that is already running, and closes "Recovered Documents"
     keeping every file. Fails with a typed error naming what blocks Fusion.
     """
-    from fuzzydroid_fusion.core import lifecycle
+    from fuzzydroid_fusion.core import handoff, lifecycle
 
-    _run_lifecycle(ctx, lifecycle.launch, timeout=timeout)
+    _run_lifecycle(ctx, lifecycle.launch, ["launch", "--timeout", str(timeout)],
+                   timeout + handoff.MARGIN, timeout=timeout)
 
 
 @cli.command("quit")
 @click.option("--wait-uploads", is_flag=True, default=False,
               help="Wait for queued cloud uploads to finish before quitting, "
                    "instead of pausing them until the next launch.")
-@click.option("--upload-timeout", default=600.0, show_default=True,
+@click.option("--upload-timeout", type=SECONDS, default=600.0, show_default=True,
               help="With --wait-uploads: seconds to wait for uploads.")
-@click.option("--timeout", default=180.0, show_default=True,
+@click.option("--timeout", type=SECONDS, default=180.0, show_default=True,
               help="Seconds to wait for Fusion to exit after its Exit command.")
 @click.option("--discard-unsaved", is_flag=True, default=False,
               help="Close the documents quit would otherwise refuse to close, discarding "
@@ -202,17 +244,22 @@ def launch(ctx: click.Context, timeout: float) -> None:
 @click.pass_context
 def quit_cmd(ctx: click.Context, wait_uploads: bool, upload_timeout: float, timeout: float,
              discard_unsaved: bool) -> None:
-    """Close every document without saving, then exit Fusion normally (macOS).
+    """Close every document without saving, then exit Fusion normally.
 
     Refuses (model_changed), closing nothing, when closing would lose a model
-    change; a camera pan is no change. Save those documents as .f3d or to the
-    cloud, or pass --discard-unsaved to discard the changes deliberately.
+    change; a camera pan is no change. Save those documents to the cloud
+    (`save`) or as .f3d (`export f3d`), or pass --discard-unsaved to discard
+    the changes deliberately.
     Queued cloud uploads are paused until the next launch. Fails with a typed
     error if Fusion will not quit.
     """
-    from fuzzydroid_fusion.core import lifecycle
+    from fuzzydroid_fusion.core import handoff, lifecycle
 
-    _run_lifecycle(ctx, lifecycle.quit, wait_uploads=wait_uploads,
+    args = ["quit", "--timeout", str(timeout), "--upload-timeout", str(upload_timeout)]
+    args += ["--wait-uploads"] * wait_uploads + ["--discard-unsaved"] * discard_unsaved
+    budget = timeout + (upload_timeout if wait_uploads else 0) + lifecycle.CLOSE_TIMEOUT \
+        + lifecycle.ASSISTANT_WAIT + handoff.MARGIN
+    _run_lifecycle(ctx, lifecycle.quit, args, budget, wait_uploads=wait_uploads,
                    upload_timeout=upload_timeout, timeout=timeout,
                    discard_unsaved=discard_unsaved)
 
@@ -291,40 +338,35 @@ def design(ctx: click.Context) -> None:
 @click.pass_context
 def design_info(ctx: click.Context) -> None:
     """Active document info (name, bodies, components)."""
-    result = bridge.get_document()
-    _output(ctx, result)
+    _report(ctx, bridge.get_document())
 
 
 @design.command("bodies")
 @click.pass_context
 def design_bodies(ctx: click.Context) -> None:
     """List all bodies in the root component."""
-    result = bridge.list_bodies()
-    _output(ctx, result)
+    _report(ctx, bridge.list_bodies())
 
 
 @design.command("components")
 @click.pass_context
 def design_components(ctx: click.Context) -> None:
     """List all component occurrences."""
-    result = bridge.list_components()
-    _output(ctx, result)
+    _report(ctx, bridge.list_components())
 
 
 @design.command("bbox")
 @click.pass_context
 def design_bbox(ctx: click.Context) -> None:
     """Bounding box (min/max XYZ in cm)."""
-    result = bridge.get_bounding_box()
-    _output(ctx, result)
+    _report(ctx, bridge.get_bounding_box())
 
 
 @design.command("timeline")
 @click.pass_context
 def design_timeline(ctx: click.Context) -> None:
     """Design timeline (feature history)."""
-    result = bridge.get_timeline()
-    _output(ctx, result)
+    _report(ctx, bridge.get_timeline())
 
 
 # ── export group ─────────────────────────────────────────────────────────────
@@ -333,35 +375,87 @@ def design_timeline(ctx: click.Context) -> None:
 @cli.group()
 @click.pass_context
 def export(ctx: click.Context) -> None:
-    """Export the active design."""
+    """Export a document (default: the active one)."""
     pass
 
 
-@export.command("step")
-@click.option("--path", default=None, help="Output file path (auto-generated if omitted).")
-@click.pass_context
-def export_step(ctx: click.Context, path: Optional[str]) -> None:
-    """Export as STEP (CAD interchange)."""
-    result = bridge.export(fmt="step", path=path)
+_PATH_HELP = ("Output path. A relative path is taken from your working folder "
+              "(default: outputs/<document>.{ext} there).")
+
+
+def _which_document(f):
+    """The options naming the document a command acts on."""
+    f = click.option("--document-id", default=None,
+                     help="Id of the open document (Fusion's creationId; `launch` lists them).")(f)
+    return click.option("--document", default=None,
+                        help="Name of the open document; it must be the only one so named.")(f)
+
+
+def _fail(ctx: click.Context, result: dict) -> None:
     _output(ctx, result)
+    ctx.exit(1)
 
 
-@export.command("stl")
-@click.option("--path", default=None, help="Output file path (auto-generated if omitted).")
-@click.pass_context
-def export_stl(ctx: click.Context, path: Optional[str]) -> None:
-    """Export as STL (mesh/3D printing)."""
-    result = bridge.export(fmt="stl", path=path)
+def _target_document(ctx: click.Context, document: Optional[str], document_id: Optional[str]) -> dict:
+    """The document a command acts on, as `get_document` reports it; on a
+    failure, prints the typed error and exits 1."""
+    if document and document_id:
+        raise click.UsageError("Give --document or --document-id, not both.")
+    doc = bridge.get_document(document=document, document_id=document_id)
+    if doc.get("status") != "ok":
+        _fail(ctx, doc)
+    if not doc.get("id"):
+        from fuzzydroid_fusion.core import addins
+
+        _fail(ctx, {"status": "error", "error": "bridge_restart_required",
+                    "message": "The fusion_bridge add-in running in Fusion is older than this CLI: "
+                               "it reports no document id, so it cannot be told which document to "
+                               "act on.",
+                    "remedy": addins.RESTART_REMEDY})
+    return doc
+
+
+def _output_path(path: Optional[str], default: str) -> str:
+    """The absolute path an export writes, from the caller's working folder.
+
+    Fusion resolves a relative path against its own working folder, so the CLI
+    never sends one.
+    """
+    return _absolute(path or default)
+
+
+def _absolute(path: str) -> str:
+    """`path` made absolute from this process's working folder."""
+    return os.path.abspath(os.path.expanduser(path))
+
+
+def _export_file(ctx: click.Context, fmt: str, path: Optional[str], document: Optional[str],
+                 document_id: Optional[str], overwrite: bool) -> None:
+    doc = _target_document(ctx, document, document_id)
+    stem = names.file_name(names.document_stem(doc["name"]))
+    path = _output_path(path, os.path.join("outputs", f"{stem}.{fmt}"))
+    result = bridge.export(fmt=fmt, path=path, document_id=doc["id"], overwrite=overwrite)
     _output(ctx, result)
+    if result.get("status") != "ok":
+        ctx.exit(1)
 
 
-@export.command("f3d")
-@click.option("--path", default=None, help="Output file path (auto-generated if omitted).")
-@click.pass_context
-def export_f3d(ctx: click.Context, path: Optional[str]) -> None:
-    """Export as F3D (Fusion archive)."""
-    result = bridge.export(fmt="f3d", path=path)
-    _output(ctx, result)
+def _file_export(fmt: str, what: str):
+    @export.command(fmt, help=f"Export as {what}.")
+    @click.option("--path", default=None, help=_PATH_HELP.format(ext=fmt))
+    @_which_document
+    @click.option("--overwrite", is_flag=True, default=False,
+                  help="Replace the file at the path; without it an existing file is refused.")
+    @click.pass_context
+    def command(ctx: click.Context, path: Optional[str], document: Optional[str],
+                document_id: Optional[str], overwrite: bool) -> None:
+        _export_file(ctx, fmt, path, document, document_id, overwrite)
+    return command
+
+
+export_step = _file_export("step", "STEP (CAD interchange)")
+export_stl = _file_export("stl", "STL (mesh/3D printing)")
+export_f3d = _file_export("f3d", "F3D (Fusion archive)")
 
 
 def _find_plugin_scripts_dir() -> Optional[Path]:
@@ -406,15 +500,16 @@ def _run_export_script(
     if not script_path.is_file():
         return {"status": "error", "message": f"Script not found: {script_path}"}
 
-    code = script_path.read_text()
+    code = script_path.read_text(encoding="utf-8")
     # Substitute config constants — match assignments like `NAME = '...'`
     subs = {"OUTPUT_DIR": output_dir}
     if overrides:
         subs.update(overrides)
     for key, value in subs.items():
         pattern = rf"^{re.escape(key)}\s*=\s*['\"][^'\"]*['\"]"
-        replacement = f"{key} = '{value}'"
-        code, n = re.subn(pattern, replacement, code, count=1, flags=re.MULTILINE)
+        # repr() quotes a Windows path's backslashes; a function keeps re from reading them.
+        replacement = f"{key} = {value!r}"
+        code, n = re.subn(pattern, lambda _m: replacement, code, count=1, flags=re.MULTILINE)
         if n == 0:
             return {
                 "status": "error",
@@ -423,40 +518,239 @@ def _run_export_script(
     return bridge.exec_python(code)
 
 
+# Written into a URDF package folder by `export urdf`: which document it holds,
+# and the SHA-256 of each file its last export wrote ("files": null while an
+# export runs, or after one failed).
+URDF_MARKER = ".fzd-fusion-export.json"
+
+# The SHA-256 of each file in the folder `path` but the marker, by "/"-separated
+# path relative to it. Defined in the code run in Fusion.
+_URDF_HASHES = """
+import hashlib
+def hashes(path, marker):
+    found = {{}}
+    for here, dirs, names in os.walk(path):
+        for name in names:
+            full = os.path.join(here, name)
+            rel = os.path.relpath(full, path).replace(os.sep, "/")
+            if rel != marker:
+                with open(full, "rb") as f:
+                    found[rel] = hashlib.sha256(f.read()).hexdigest()
+    return found
+"""
+
+# Run in Fusion before the export script: refuse a folder another document's
+# export or anything else filled, or whose files changed since this document's
+# last export (unless `overwrite`), mark the folder as this document's, and
+# make the document active, as the script exports the active one.
+_URDF_PREPARE_CODE = """
+import json, os, datetime
+import adsk.core
+path, doc_id, overwrite, marker = {path!r}, {doc_id!r}, {overwrite!r}, {marker!r}
+""" + _URDF_HASHES + """
+def prepare():
+    app = adsk.core.Application.get()
+    doc = next((d for d in app.documents if d.creationId == doc_id), None)
+    if doc is None:
+        return {{"status": "error", "error": "document_not_found",
+                "message": "No open document has id " + doc_id,
+                "remedy": "Run the command again naming an open document."}}
+    where = {{"path": path, "document": doc.name, "document_id": doc_id}}
+    if os.path.exists(path) and not os.path.isdir(path):
+        return dict(where, status="error", error="export_path_unwritable",
+                    message=path + " is a file, not a folder",
+                    remedy="Give a --path that names a folder.")
+    if os.path.isdir(path) and os.listdir(path) and not overwrite:
+        try:
+            with open(os.path.join(path, marker), encoding="utf-8") as f:
+                owner = json.load(f)
+        except (OSError, ValueError):
+            owner = {{}}
+        if owner.get("document_id") != doc_id:
+            return dict(where, status="error", error="export_exists",
+                        message=path + " holds files "
+                        + ("of an export of " + repr(owner.get("document")) + " (id "
+                           + str(owner.get("document_id")) + ")" if owner else
+                           "that no `export urdf` wrote"),
+                        written_by=owner or None,
+                        remedy="Give another --path, or pass --overwrite to write into that folder.")
+        recorded = owner.get("files", {{}})
+        if recorded is not None:  # null: this document's export that did not finish
+            changed = sorted(rel for rel, digest in hashes(path, marker).items()
+                             if recorded.get(rel) != digest)
+            if changed:
+                return dict(where, status="error", error="export_exists",
+                            message=path + " holds files changed or added since this document's "
+                            "last export, which would be overwritten: " + ", ".join(changed[:20]),
+                            changed=changed, written_by=owner,
+                            remedy="Keep those changes elsewhere and pass --overwrite, or give "
+                                   "another --path.")
+    try:
+        os.makedirs(path, exist_ok=True)
+        with open(os.path.join(path, marker), "w", encoding="utf-8") as f:
+            json.dump({{"document": doc.name, "document_id": doc_id,
+                       "exported_at": datetime.datetime.now().isoformat(timespec="seconds"),
+                       "files": None}}, f)
+    except OSError as e:
+        return dict(where, status="error", error="export_path_unwritable",
+                    message="The folder " + path + " cannot be written: " + str(e),
+                    remedy="Give a --path in a folder that can be written.")
+    activated = not doc.isActive
+    if activated:
+        doc.activate()
+    return dict(where, status="ok", activated=activated)
+print(json.dumps(prepare()))
+"""
+
+
+# Run in Fusion after the export script: record the hash of each file the
+# export wrote in the folder's marker.
+_URDF_RECORD_CODE = """
+import json, os
+path, marker = {path!r}, {marker!r}
+""" + _URDF_HASHES + """
+def record():
+    try:
+        with open(os.path.join(path, marker), encoding="utf-8") as f:
+            owner = json.load(f)
+        owner["files"] = hashes(path, marker)
+        with open(os.path.join(path, marker), "w", encoding="utf-8") as f:
+            json.dump(owner, f)
+    except (OSError, ValueError) as e:
+        return {{"status": "error", "error": "export_path_unwritable", "path": path,
+                "message": "The export's record " + os.path.join(path, marker)
+                + " could not be written: " + str(e),
+                "remedy": "Give a --path in a folder that can be written."}}
+    return {{"status": "ok"}}
+print(json.dumps(record()))
+"""
+
+
+def _exec_json(code: str) -> dict:
+    """Run `code` in Fusion; the JSON object it printed last, or a typed error."""
+    r = bridge.exec_python(code)
+    if r.get("status") != "ok":
+        return r
+    out = (r.get("output") or "").strip()
+    if not out.startswith("ERROR:"):
+        try:
+            return json.loads(out.splitlines()[-1])
+        except (IndexError, ValueError):
+            pass
+    return {"status": "error", "error": "export_failed",
+            "message": f"The code run in Fusion failed: {out[:1500]}",
+            "remedy": "Tell the user what `message` says."}
+
+
 @export.command("urdf")
 @click.option("--path", default=None,
-              help="Output directory for the URDF package (default: ./outputs/<doc>_urdf).")
+              help="Output folder for the URDF package. A relative path is taken from your "
+                   "working folder (default: outputs/<document>_urdf there).")
 @click.option("--pkg-name", default=None,
-              help="ROS2 package name (default: <doc>_pkg).")
+              help="ROS 2 package name (default: <name>_description).")
 @click.option("--robot-name", default=None,
-              help="Robot name in URDF (default: active document name).")
+              help="Robot name in the URDF (default: <name>).")
+@_which_document
+@click.option("--overwrite", is_flag=True, default=False,
+              help="Write into a folder that holds files other than this document's last export "
+                   "wrote, or files changed since; without it such a folder is refused.")
 @click.pass_context
 def export_urdf(
     ctx: click.Context,
     path: Optional[str],
     pkg_name: Optional[str],
     robot_name: Optional[str],
+    document: Optional[str],
+    document_id: Optional[str],
+    overwrite: bool,
 ) -> None:
-    """Export as URDF (ROS2 package — directory, not a single file)."""
-    if not path:
-        # Resolve default from the active document name
-        doc = bridge.get_document()
-        if doc.get("status") != "ok":
-            _output(ctx, doc)
-            return
-        name = doc.get("name", "robot").replace(" ", "_")
-        path = f"./outputs/{name}_urdf"
-    overrides = {}
-    if pkg_name:
-        overrides["PKG_NAME"] = pkg_name
-    if robot_name:
-        overrides["ROBOT_NAME"] = robot_name
-    result = _run_export_script("export_urdf.py", path, overrides)
-    if result.get("status") == "ok" and not (result.get("output") or "").startswith("ERROR:"):
-        result.setdefault("path", path)
-        # The export keeps the model as it is now, so it becomes the baseline.
-        result["baseline"] = bridge.record_baseline("export_urdf")
+    """Export as URDF (ROS 2 package: a folder, not a single file).
+
+    <document> is the document's name without its version, with spaces and
+    characters a file name cannot hold made underscores; <name> is it as a ROS
+    name: lowercase letters, digits and underscores. The document is made
+    active, since the export script works on the active design.
+    """
+    doc = _target_document(ctx, document, document_id)
+    stem = names.document_stem(doc["name"])
+    robot_name = robot_name or names.ros_name(stem)
+    pkg_name = pkg_name or f"{names.ros_name(stem)}_description"
+    path = _output_path(path, os.path.join("outputs", f"{names.file_name(stem)}_urdf"))
+    prepared = _exec_json(_URDF_PREPARE_CODE.format(path=path, doc_id=doc["id"], overwrite=overwrite,
+                                                    marker=URDF_MARKER))
+    if prepared.get("status") != "ok":
+        _fail(ctx, prepared)
+    overrides = {"PKG_NAME": pkg_name, "ROBOT_NAME": robot_name}
+    ran = _run_export_script("export_urdf.py", path, overrides)
+    if ran.get("status") != "ok":
+        _fail(ctx, ran)
+    out = (ran.get("output") or "").strip()
+    try:
+        exported = json.loads(out)
+    except ValueError:
+        exported = {"status": "error", "message": out[:1500] or "the export script printed nothing"}
+    if exported.get("status") != "success":
+        _fail(ctx, {"status": "error", "error": "export_failed",
+                    "message": f"The URDF export of {doc['name']!r} failed: "
+                               f"{exported.get('message')}",
+                    "trace": exported.get("trace"), "path": path,
+                    "remedy": "Check the design follows the exporter recipe (a `base_link` "
+                              "component, clean component names); then run the export again."})
+    recorded = _exec_json(_URDF_RECORD_CODE.format(path=path, marker=URDF_MARKER))
+    if recorded.get("status") != "ok":
+        _fail(ctx, recorded)
+    result = {"status": "ok", "path": path, "pkg_name": pkg_name, "robot_name": robot_name,
+              "document": doc["name"], "document_id": doc["id"],
+              "activated": prepared.get("activated"),
+              **{k: exported[k] for k in ("links", "joints", "files") if k in exported},
+              # The export keeps the model as it is now, so it becomes the baseline.
+              "baseline": bridge.record_baseline("export_urdf", document_id=doc["id"])}
     _output(ctx, result)
+
+
+# ── save ─────────────────────────────────────────────────────────────────────
+
+
+@cli.command("save")
+@_which_document
+@click.option("--description", default="", help="Version description.")
+@click.option("--project", default=None,
+              help="Project to save the document into as a new file, under --name. A document "
+                   "never saved needs it; a saved one gets a new version where it is without it.")
+@click.option("--folder", "folders", multiple=True,
+              help="Folder inside --project (repeat for nested folders).")
+@click.option("--name", default=None, help="With --project: the name to save it as.")
+@click.pass_context
+def save_cmd(ctx: click.Context, document: Optional[str], document_id: Optional[str],
+             description: str, project: Optional[str], folders: tuple[str, ...],
+             name: Optional[str]) -> None:
+    """Save a document to the user's Fusion cloud (default: the active one).
+
+    A saved document gets a new version where it is; with --project it is
+    saved there as a new file. quit then counts the document as unchanged.
+    """
+    if document and document_id:
+        raise click.UsageError("Give --document or --document-id, not both.")
+    if (folders or name) and not project:
+        raise click.UsageError("--folder and --name need --project.")
+    if project and not name:
+        raise click.UsageError("--project needs --name.")
+    result = bridge.save_document(document=document, document_id=document_id,
+                                  description=description, project=project,
+                                  folders=list(folders), name=name)
+    if result.get("status") == "error" and not result.get("error") and str(
+            result.get("message", "")).startswith("Unknown command"):
+        from fuzzydroid_fusion.core import addins
+
+        result = {
+            "status": "error", "error": "bridge_restart_required",
+            "message": "The fusion_bridge add-in running in Fusion predates `save`; Fusion loads "
+                       "the installed add-in when it next starts.",
+            "remedy": addins.RESTART_REMEDY,
+        }
+    _output(ctx, result)
+    if result.get("status") == "error":
+        ctx.exit(1)
 
 
 # ── api group ────────────────────────────────────────────────────────────────
@@ -572,9 +866,12 @@ _REPL_COMMANDS = {
     "design components":   "List component occurrences",
     "design bbox":         "Bounding box (min/max XYZ)",
     "design timeline":     "Design timeline (feature history)",
-    "export step":         "Export as STEP [--path PATH]",
-    "export stl":          "Export as STL [--path PATH]",
-    "export f3d":          "Export as F3D [--path PATH]",
+    "export step":         "Export as STEP [--path PATH] [--document-id ID] [--overwrite]",
+    "export stl":          "Export as STL [--path PATH] [--document-id ID] [--overwrite]",
+    "export f3d":          "Export as F3D [--path PATH] [--document-id ID] [--overwrite]",
+    "export urdf":         "Export a URDF package [--path DIR] [--pkg-name N] [--robot-name N] "
+                           "[--document-id ID] [--overwrite]",
+    "save":                "Save to the Fusion cloud [--document-id ID] [--project P --folder F --name N]",
     "api call":            "Generic API call (--path PATH [--args JSON] [--store-as NAME])",
     "api docs":            "Search API docs (--search TERM [--category CAT])",
     "api online":          "Fetch online docs (--class CLASS [--member MEMBER])",

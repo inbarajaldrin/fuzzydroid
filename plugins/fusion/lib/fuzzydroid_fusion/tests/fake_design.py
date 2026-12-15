@@ -92,9 +92,11 @@ class FakeDoc:
         self.design = design
         self.isModified = modified
         self.isSaved = saved
+        self.isActive = False  # the fake app sets it for its active document
         self.creationId = f"creation-{next(_ids):04d}"
         self.camera = SimpleNamespace(eye=(10, 10, 10))
         self.closed = False
+        self.saves = []  # what save() and saveAs() were asked to do
         self.products = SimpleNamespace(
             itemByProductType=lambda t: design if t == "DesignProductType" else None)
 
@@ -109,4 +111,21 @@ class FakeDoc:
     def close(self, save):
         assert save is False
         self.closed = True
+        return True
+
+    def save(self, description):
+        """Like Fusion's: a new version of a saved document; one never saved needs saveAs."""
+        if not self.isSaved:
+            raise RuntimeError("the first save of a document needs saveAs")
+        self.saves.append(("save", description))
+        self.isModified = False
+        return True
+
+    def saveAs(self, name, folder, description, tag):
+        """Like Fusion's: a document saved for the first time gets a new creationId."""
+        self.saves.append(("saveAs", name, folder.name, description))
+        if not self.isSaved:
+            self.creationId = f"creation-{next(_ids):04d}"
+        self.name = name or "Untitled"
+        self.isSaved, self.isModified = True, False
         return True

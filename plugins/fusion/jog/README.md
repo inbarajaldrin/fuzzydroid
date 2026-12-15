@@ -11,7 +11,7 @@ Palette (embedded Chromium) ──fetch──▶ serve_jog.py ──JSON──�
 ```
 
 No `adsk.fusionSendData` plumbing: the palette page is a plain web app; all
-Fusion access goes through the bridge socket, marshaled to the main UI thread.
+Fusion access goes through the bridge's socket or named pipe, marshaled to the main UI thread.
 
 ## Quick start
 
@@ -39,7 +39,7 @@ See `profiles/README.md` for the schema.
 |---|---|
 | `serve_jog.py` | stdlib HTTP server: UI + `/api/state`, `/api/set`, `/api/pose`, `/api/ik`, `/api/gripper`, `/api/open-palette` |
 | `ui/index.html` | the palette page (vanilla JS, coalesced one-in-flight sender) |
-| `bridge_client.py` | discovery-file + socket client for fusion_bridge |
+| `bridge_client.py` | discovery-file client for fusion_bridge, over the bridge's socket or named pipe |
 | `fusion_ops.py` | the Python snippets executed inside Fusion (scan / set / open palette) |
 | `ik_ur.py` | analytic FK/IK for UR3e/5e/10e/16e (self-test: `python3 ik_ur.py`) |
 | `profiles/` | robot registrations |

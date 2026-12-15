@@ -145,8 +145,9 @@ AND body proxies. The reliable recipe: create a temp component occurrence at roo
    matched its analytic width model within 0.08 mm across the full stroke; expect that grade.
    Audit EVERY body's world position (via the Law-10 copy-export bounds) once — this catches
    axial slides and stale-cache casualties that spot checks miss.
-8. **Save & export** — `saveAs` into the target Fusion folder; export F3D/STEP; per-link meshes
-   via Law 10.
+8. **Save & export** — `fzd-fusion --json save --project <project> --folder <folder> --name <name>`
+   into the target Fusion folder; `fzd-fusion --json export f3d` and `export step`; per-link
+   meshes via Law 10.
 
 ## Validation — jog the rig as the acceptance test
 

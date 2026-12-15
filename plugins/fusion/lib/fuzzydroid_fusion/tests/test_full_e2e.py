@@ -1,7 +1,7 @@
 """End-to-end tests for fzd-fusion.
 
 These tests require Fusion 360 running with the fusion_bridge add-in
-loaded and listening on the discovered UDS/TCP endpoint.
+loaded and listening on the discovered socket or named pipe.
 
 Run: python3 -m pytest lib/fuzzydroid_fusion/tests/test_full_e2e.py -v --tb=short
 
@@ -18,7 +18,7 @@ import tempfile
 
 import pytest
 
-pytestmark = pytest.mark.skip(reason="requires live Fusion 360 bridge on the discovered UDS/TCP endpoint")
+pytestmark = pytest.mark.skip(reason="requires live Fusion 360 bridge on the discovered socket or named pipe")
 
 
 # ── CLI resolver ─────────────────────────────────────────────────────────────
@@ -97,7 +97,7 @@ def _check_bridge() -> bool:
 # Skip E2E tests that need bridge unless it is available.
 requires_bridge = pytest.mark.skipif(
     not _check_bridge() if os.environ.get("CHECK_BRIDGE_AT_COLLECT") else False,
-    reason="Fusion 360 bridge not available on the discovered UDS/TCP endpoint",
+    reason="Fusion 360 bridge not available on the discovered socket or named pipe",
 )
 
 

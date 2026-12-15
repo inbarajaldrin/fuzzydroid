@@ -207,7 +207,8 @@ def document_key(doc) -> str:
 
 
 def describe(doc) -> dict:
-    return {"name": doc.name, "modified": bool(doc.isModified), "saved": bool(doc.isSaved)}
+    return {"name": doc.name, "id": doc.creationId, "modified": bool(doc.isModified),
+            "saved": bool(doc.isSaved)}
 
 
 def _modified_when_first_seen(old, doc, reason: str) -> bool:

@@ -15,7 +15,6 @@ from __future__ import annotations
 import hashlib
 import os
 import platform as _platform
-import shutil
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -80,8 +79,30 @@ class VenvError(RuntimeError):
     pass
 
 
+def find_program(name: str) -> Optional[str]:
+    """The full path of the program `name` in a folder PATH names by its full
+    path, or None. Never one in the current folder, where Windows looks for
+    a program run by its bare name before PATH (as does a relative PATH
+    entry anywhere); on Windows, only a .exe."""
+    suffix = ".exe" if os.name == "nt" and not name.lower().endswith(".exe") else ""
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        if not folder or not os.path.isabs(folder):
+            continue
+        candidate = os.path.join(folder, name + suffix)
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def _uv() -> str:
+    uv = find_program("uv")
+    if uv is None:
+        raise VenvError("uv is not installed in a folder on PATH")
+    return uv
+
+
 def is_uv_available() -> bool:
-    return shutil.which("uv") is not None
+    return find_program("uv") is not None
 
 
 def ensure_venv(venv_path: Path, python_version: str = "3.11") -> None:
@@ -90,7 +111,7 @@ def ensure_venv(venv_path: Path, python_version: str = "3.11") -> None:
         return
     venv_path.parent.mkdir(parents=True, exist_ok=True)
     result = subprocess.run(
-        ["uv", "venv", str(venv_path), "--python", python_version],
+        [_uv(), "venv", str(venv_path), "--python", python_version],
         capture_output=True, text=True,
     )
     if result.returncode != 0:
@@ -100,7 +121,7 @@ def ensure_venv(venv_path: Path, python_version: str = "3.11") -> None:
 def install_editable(venv_path: Path, package_path: Path) -> None:
     py = venv_python(venv_path)
     result = subprocess.run(
-        ["uv", "pip", "install", "--python", str(py), "-e", str(package_path)],
+        [_uv(), "pip", "install", "--python", str(py), "-e", str(package_path)],
         capture_output=True, text=True,
     )
     if result.returncode != 0:

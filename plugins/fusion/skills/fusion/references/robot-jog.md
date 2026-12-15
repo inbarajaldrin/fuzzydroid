@@ -45,7 +45,7 @@ Generic joints (no profile): `{"sets":[{"token":"<from /api/state>","kind":"revo
 
 - Palette = embedded Chromium pointed at `http://127.0.0.1:8093/` via
   `ui.palettes.add` — NO `adsk.fusionSendData` plumbing. All Fusion access goes
-  through the fusion_bridge socket (`exec_python`, main-thread marshaled).
+  through the bridge's socket or named pipe (`exec_python`, main-thread marshaled).
 - Palettes are GLOBAL Fusion UI, not per-document → robot-specificity lives in
   **profiles** (`jog/profiles/*.json` bundled, `~/.config/fuzzydroid/jog_profiles/`
   user overrides). A profile matches by joint-name fragments in the active doc;

@@ -102,11 +102,10 @@ lim.isMaximumValueEnabled = True; lim.maximumValue = hi
 
 ## 8. Save into a cloud project folder
 
-```python
-proj = <iterate app.data.dataProjects by name>
-folder = proj.rootFolder.dataFolders  # itemByName or .add("hardware")
-app.activeDocument.saveAs("name", folder, "description", "")
-# Drive VALUES persist through save/reopen — the doc reopens at the saved pose.
-# Park the canonical pose BEFORE saving. (See api-gotchas.md: an earlier note
-# claiming "save resets drives to 0" was wrong; the model had been saved off-pose.)
+```bash
+fzd-fusion --json save --project "<project>" --folder hardware --name "<name>"
 ```
+
+The folder must exist already. Joint drive values persist through a save and
+reopen, so the document reopens at the pose it was saved in: park the
+canonical pose before saving.

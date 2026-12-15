@@ -4,7 +4,8 @@ Verifies every component from fusion setup workflow is still healthy and prints 
 markdown table. Exit 0 on all-pass, 1 otherwise.
 
 The bridge check reuses core.bridge's endpoint resolution (env overrides,
-JSON discovery file, default Unix socket, TCP port scan) with a short probe
+JSON discovery file, default Unix socket or named pipe; on Windows then the
+fixed pipes of the other accounts running Fusion) with a short probe
 timeout, so a hung or unreachable bridge fails fast (well under the 300s
 command timeout) instead of letting the caller block.
 """
@@ -16,9 +17,13 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 from fuzzydroid_fusion import _common
-from fuzzydroid_fusion._logbook import Logger
+from fuzzydroid_fusion._logbook import Logger, utf8_output
+from fuzzydroid_fusion.core import addin_install as _install
+from fuzzydroid_fusion.core import addins as _addins
 from fuzzydroid_fusion.core import bridge as _bridge
 
 __all__ = [
@@ -26,9 +31,10 @@ __all__ = [
     "PLUGIN_NAME",
     "check_state_file",
     "check_venv",
-    "check_addin_symlink",
+    "check_addin",
     "check_pyproject_drift",
     "check_editable_install_target",
+    "check_addin_list",
     "check_bridge_ping",
     "run_doctor",
     "main",
@@ -85,20 +91,40 @@ def check_venv(state: dict) -> CheckResult:
     return CheckResult("venv", True, str(venv_path))
 
 
-def check_addin_symlink(state: dict) -> CheckResult:
-    link_str = state.get("addin_symlink_path")
-    if not link_str:
-        return CheckResult("addin symlink", False, "state file missing addin_symlink_path")
-    link = Path(link_str)
-    if not link.exists():
-        return CheckResult("addin symlink", False, f"missing: {link}")
-    if not link.is_symlink():
-        return CheckResult(
-            "addin symlink",
-            False,
-            f"exists but is not a symlink: {link} - re-run fusion setup workflow",
-        )
-    return CheckResult("addin symlink", True, str(link))
+def check_addin(state: dict) -> CheckResult:
+    """The add-in is installed at `addin_path` the way the state file records:
+    a copy holding what setup put there (mode `copy`), or a link to a
+    checkout's add-in (mode `dev-link`)."""
+    path_str, mode = state.get("addin_path"), state.get("addin_mode")
+    if not path_str:
+        return CheckResult("add-in", False,
+                           "the state file names no installed add-in (addin_path) - re-run fusion "
+                           "setup workflow")
+    path = Path(path_str)
+    actual = _install.mode(path)
+    if actual is None:
+        return CheckResult("add-in", False, f"missing: {path} - re-run fusion setup workflow")
+    if not (path / _install.ADDIN_SCRIPT).is_file():
+        return CheckResult("add-in", False,
+                           f"{path} holds no {_install.ADDIN_SCRIPT} - re-run fusion setup workflow")
+    if mode == _install.DEV_LINK:
+        source = state.get("addin_dev_source") or ""
+        if actual != _install.DEV_LINK or not _addins.same_folder(path, source):
+            return CheckResult("add-in", False,
+                               f"dev link recorded to {source}, but {path} is "
+                               + (f"a link to {_addins.real_folder(path)}" if actual == _install.DEV_LINK
+                                  else "a copy") + " - re-run fusion setup workflow")
+        return CheckResult("add-in", True, f"dev link: {path} -> {source} (development mode)")
+    if actual != _install.COPY:
+        return CheckResult("add-in", False,
+                           f"copy recorded, but {path} links to {_addins.real_folder(path)} - "
+                           "re-run fusion setup workflow")
+    if state.get("addin_digest") != _install.digest(path):
+        return CheckResult("add-in", False,
+                           f"the files in {path} differ from the copy setup installed - re-run "
+                           "fusion setup workflow (it keeps the changed folder in "
+                           f"{_install.backup_dir()})")
+    return CheckResult("add-in", True, f"copy in {path}")
 
 
 def check_pyproject_drift(state: dict, pyproject_path: Path) -> CheckResult:
@@ -121,6 +147,27 @@ def check_pyproject_drift(state: dict, pyproject_path: Path) -> CheckResult:
     return CheckResult("pyproject.toml", True, "no drift")
 
 
+def _venv_site_packages(venv_path: Path) -> list[Path]:
+    """site-packages folders of a venv in either layout.
+
+    POSIX venvs use lib/python3.X/site-packages; Windows venvs use Lib\\site-packages
+    with no python3.X level.
+    """
+    windows = venv_path / "Lib" / "site-packages"
+    found = [windows] if windows.is_dir() else []
+    found += [p for p in venv_path.glob("lib/python*/site-packages") if p not in found]
+    return found
+
+
+def _file_url_to_path(url: str) -> Path:
+    """Filesystem path of a file:// URL, decoding percent-escapes (e.g. %20).
+
+    On Windows the URL is file:///C:/..., whose URL path /C:/... is not a valid
+    Windows path; url2pathname turns it into C:\\... (and is a plain unquote on POSIX).
+    """
+    return Path(url2pathname(urlparse(url).path))
+
+
 def check_editable_install_target(state: dict, plugin_root: Path) -> CheckResult:
     """Verify the venv's editable install of fuzzydroid-fusion points at the current plugin_root.
 
@@ -138,7 +185,7 @@ def check_editable_install_target(state: dict, plugin_root: Path) -> CheckResult
         return CheckResult("editable install", False, "state file missing venv_path")
     venv_path = Path(venv_path_str)
 
-    site_packages_candidates = list(venv_path.glob("lib/python*/site-packages"))
+    site_packages_candidates = _venv_site_packages(venv_path)
     if not site_packages_candidates:
         return CheckResult(
             "editable install", False, f"no site-packages under {venv_path}"
@@ -172,10 +219,9 @@ def check_editable_install_target(state: dict, plugin_root: Path) -> CheckResult
             "editable install", False, f"unsupported url scheme: {url}"
         )
     try:
-        # direct_url.json percent-encodes the path (e.g. spaces as %20) —
-        # decode before comparing filesystem paths.
-        from urllib.parse import unquote
-        target = Path(unquote(url[len("file://"):])).resolve()
+        # direct_url.json percent-encodes the path (e.g. spaces as %20) and on
+        # Windows writes file:///C:/... — convert it to a filesystem path first.
+        target = _file_url_to_path(url).resolve()
         expected = (plugin_root / "lib" / "fuzzydroid_fusion").resolve()
     except OSError as e:
         return CheckResult("editable install", False, f"path resolution failed: {e}")
@@ -189,26 +235,73 @@ def check_editable_install_target(state: dict, plugin_root: Path) -> CheckResult
     return CheckResult("editable install", True, "bound to current plugin cache")
 
 
-def check_bridge_ping() -> CheckResult:
-    """Probe for a live bridge endpoint with short-timeout verification pings.
+def check_bridge_ping(state: Optional[dict] = None) -> CheckResult:
+    """Probe for a live bridge endpoint with short-timeout verification pings,
+    and check the copy of the add-in that answers is the installed one and
+    runs the installed files' code (`addin_fingerprint`).
 
-    Resolution (env overrides -> discovery file -> default socket -> TCP scan)
-    and verification both live in core.bridge, so doctor reports exactly what
-    the CLI would use.
+    Resolution (env overrides -> discovery file -> default socket or pipe ->
+    on Windows, the fixed pipe of the other account running Fusion) and
+    verification both live in core.bridge, so doctor reports exactly what
+    the CLI would use, and every address it refused.
     """
-    endpoint = _bridge.resolve_endpoint()
+    try:
+        endpoint, refused = _bridge.resolve()
+    except _bridge.Ambiguous as e:
+        error = e.error()
+        return CheckResult("bridge", False, f"bridge_ambiguous: {error['message']} "
+                                            f"{error['remedy']}")
     if endpoint is None:
+        legacy = _bridge.legacy_tcp_error()
+        if legacy:
+            return CheckResult("bridge", False, f"bridge_serves_tcp: {legacy['message']} "
+                                                f"{legacy['remedy']}")
+        if refused:
+            return CheckResult("bridge", False, "no live endpoint; refused: " + "; ".join(refused))
         return CheckResult(
             "bridge",
             False,
-            "no live endpoint (checked discovery file, default socket, TCP "
-            "8765-8775) - is Fusion running with the bridge loaded?",
+            f"no live endpoint (checked {_bridge.checked()}) - is Fusion running with the "
+            "bridge loaded?",
         )
-    return CheckResult(
-        "bridge",
-        True,
-        f"responding at {_bridge.describe_endpoint(endpoint)}",
-    )
+    where = _bridge.describe_endpoint(endpoint)
+    if state is None:
+        return CheckResult("bridge", True, f"responding at {where}")
+    pong = _bridge.ping()
+    mismatch = _addins.serving_mismatch(pong, _addins.installed_folder(state))
+    if mismatch:
+        return CheckResult("bridge", False, f"{mismatch['error']}: {mismatch['message']} "
+                                            f"{mismatch['remedy']}")
+    return CheckResult("bridge", True, f"responding at {where} from {pong.get('addin_path')}, "
+                                       f"add-in fingerprint {pong.get('addin_fingerprint')}")
+
+
+def check_addin_list(state: dict, list_files: Optional[list[Path]] = None) -> CheckResult:
+    """List the fusion_bridge entries in Fusion's add-in lists whose folder is
+    not the installed copy. They never serve, but each loads an idle copy."""
+    installed = _addins.installed_folder(state)
+    if installed is None:
+        return CheckResult("add-in list", False,
+                           "the state file names no existing installed add-in - run fusion setup "
+                           "workflow")
+    files = _addins.list_files() if list_files is None else list_files
+    if not files:
+        return CheckResult("add-in list", True, "Fusion has no add-in list yet")
+    stale, unreadable = [], []
+    for path in files:
+        try:
+            stale += _addins.stale_entries(path, installed)
+        except (OSError, ValueError) as e:
+            unreadable.append(f"{path}: {e}")
+    if unreadable:
+        return CheckResult("add-in list", False, "unreadable: " + "; ".join(unreadable))
+    if stale:
+        listed = "; ".join(f"{e['folder']}{'' if e['exists'] else ' (missing)'} in {e['list']}"
+                           for e in stale)
+        return CheckResult("add-in list", False,
+                           f"stale fusion_bridge entries (they stay idle): {listed} - quit Fusion "
+                           "and re-run fusion setup workflow, which removes them and keeps a backup")
+    return CheckResult("add-in list", True, f"no stale fusion_bridge entry; installed copy {installed}")
 
 
 def run_doctor(plugin_root: Optional[Path] = None) -> int:
@@ -227,12 +320,13 @@ def run_doctor(plugin_root: Optional[Path] = None) -> int:
 
     if state_check.ok:
         checks.append(check_venv(state))
-        checks.append(check_addin_symlink(state))
+        checks.append(check_addin(state))
         if plugin_root:
             pyproject = plugin_root / "lib" / "fuzzydroid_fusion" / "pyproject.toml"
             checks.append(check_pyproject_drift(state, pyproject))
             checks.append(check_editable_install_target(state, plugin_root))
-        checks.append(check_bridge_ping())
+        checks.append(check_addin_list(state))
+        checks.append(check_bridge_ping(state))
 
     print("| Check | Status | Detail |")
     print("|---|---|---|")
@@ -248,6 +342,7 @@ def run_doctor(plugin_root: Optional[Path] = None) -> int:
 
 def main() -> int:
     import os
+    utf8_output()
     plugin_root_str = (os.environ.get("CLAUDE_PLUGIN_ROOT") or os.environ.get("PLUGIN_ROOT"))
     plugin_root = Path(plugin_root_str) if plugin_root_str else None
     return run_doctor(plugin_root=plugin_root)

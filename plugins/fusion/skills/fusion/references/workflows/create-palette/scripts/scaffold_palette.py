@@ -14,6 +14,7 @@ Usage:
 Creates:
     <dest>/<name>/
         panel.py        # single-file server: bridge client + op registry + SSE
+        winpipe.py      # the add-in's named pipe client, for Windows
         ui/index.html   # palette page: auto-renders one card per op
         README.md
 
@@ -23,8 +24,12 @@ Add ops in panel.py with @op(...); the UI picks them up on reload.
 
 import argparse
 import re
+import shutil
 import sys
 from pathlib import Path
+
+# The add-in's named pipe module (stdlib only), copied beside each panel.
+WINPIPE = Path(__file__).resolve().parents[6] / 'addin' / 'fusion_bridge' / 'lib' / 'winpipe.py'
 
 PANEL_TEMPLATE = '''#!/usr/bin/env python3
 """%(title)s — a Fusion 360 palette control panel (fuzzydroid palette pattern).
@@ -45,6 +50,7 @@ import json
 import os
 import queue
 import socket
+import sys
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -52,7 +58,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 
-# ── fusion_bridge client (endpoint discovery + newline-JSON over UDS/TCP) ────
+# ── fusion_bridge client (endpoint discovery + newline-JSON over UDS/pipe) ───
 
 def _discovery():
     base = Path(os.environ.get("APPDATA", Path.home() / "AppData/Roaming")) \\
@@ -65,9 +71,19 @@ def _discovery():
 
 
 def bridge_request(payload, timeout=60.0):
+    """One request; waits at most `timeout` seconds (TimeoutError past it)."""
     info = _discovery()
-    if info.get("transport") == "tcp":
-        s = socket.create_connection((info["host"], info["port"]), timeout=timeout)
+    if info.get("transport") == "pipe":
+        # Windows: winpipe (beside this file) opens only a bridge pipe of this
+        # computer, owned by the account its name carries, with the bridge's
+        # access list.
+        sys.path.insert(0, str(HERE))
+        import winpipe
+        s = winpipe.connect(info["pipe"], timeout)
+    elif info.get("transport") != "uds":
+        raise ConnectionError(f"the bridge advertises {info.get('transport')!r}, which this panel "
+                              f"does not use: quit Fusion (File > Exit), run the Fusion plugin's "
+                              f"setup, then start Fusion again")
     else:
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         s.settimeout(timeout)
@@ -410,9 +426,10 @@ def main():
     (dest / 'ui').mkdir(parents=True)
 
     subs = {'title': title, 'port': args.port, 'palette_id': palette_id}
-    (dest / 'panel.py').write_text(PANEL_TEMPLATE % subs)
-    (dest / 'ui' / 'index.html').write_text(UI_TEMPLATE % subs)
-    (dest / 'README.md').write_text(README_TEMPLATE % subs)
+    (dest / 'panel.py').write_text(PANEL_TEMPLATE % subs, encoding='utf-8')
+    shutil.copyfile(WINPIPE, dest / 'winpipe.py')
+    (dest / 'ui' / 'index.html').write_text(UI_TEMPLATE % subs, encoding='utf-8')
+    (dest / 'README.md').write_text(README_TEMPLATE % subs, encoding='utf-8')
 
     print(f'scaffolded {dest}')
     print(f'  run:  python3 {dest / "panel.py"}')

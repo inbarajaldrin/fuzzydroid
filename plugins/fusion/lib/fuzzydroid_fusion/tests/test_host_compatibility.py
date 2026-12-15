@@ -11,7 +11,7 @@ def test_codex_root_reaches_setup_and_doctor(tmp_path, monkeypatch):
     monkeypatch.setenv("PLUGIN_ROOT", str(tmp_path))
     roots = []
 
-    def run_setup(plugin_root):
+    def run_setup(plugin_root, mode=None):
         roots.append(plugin_root)
         return SimpleNamespace(ok=True)
 
@@ -21,7 +21,7 @@ def test_codex_root_reaches_setup_and_doctor(tmp_path, monkeypatch):
 
     monkeypatch.setattr(setup, "run_setup", run_setup)
     monkeypatch.setattr(doctor, "run_doctor", run_doctor)
-    assert setup.main() == 0
+    assert setup.main([]) == 0
     assert doctor.main() == 0
     assert roots == [tmp_path, tmp_path]
 

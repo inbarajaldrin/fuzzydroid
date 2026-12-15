@@ -2,10 +2,10 @@
 # Copyright 2022 Autodesk, Inc. — Autodesk Sample License
 # Modifications: fuzzydroid contributors — Apache-2.0
 
-from .tcpServer import entry as tcpServer
+from .bridgeServer import entry as bridgeServer
 
 commands = [
-    tcpServer,
+    bridgeServer,
 ]
 
 

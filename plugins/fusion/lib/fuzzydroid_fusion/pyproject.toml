@@ -19,6 +19,9 @@ dependencies = [
     "pyobjc-framework-Cocoa>=10.0; sys_platform == 'darwin'",
     "pyobjc-framework-ApplicationServices>=10.0; sys_platform == 'darwin'",
     "pyobjc-framework-Quartz>=10.0; sys_platform == 'darwin'",
+    # launch / quit: UI Automation, a COM API, for Fusion's dialogs (Windows only).
+    # Pinned to the version tested against Fusion on Windows.
+    "comtypes==1.5.0; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]

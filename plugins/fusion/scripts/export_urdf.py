@@ -680,3 +680,4 @@ except Exception as e:
     result = {'status': 'error', 'message': str(e), 'trace': traceback.format_exc()}
 
 _result = json.dumps(result, indent=2)
+print(_result)

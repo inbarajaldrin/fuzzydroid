@@ -35,19 +35,7 @@ Ctrl+C cleans up the symlink and generated index.
 | Flag | Default | Purpose |
 |---|---|---|
 | `--port N` | `8090` | TCP port to bind |
-| `--host HOST` | `127.0.0.1` | Bind address. **Use `0.0.0.0` to expose on Tailscale / LAN.** |
 | `--no-open` | off | Skip auto-opening the browser (use when the agent is launching it) |
-
-## Expose on Tailscale
-
-```bash
-python3 serve_urdf.py /tmp/mybot --port 8091 --host 0.0.0.0 --no-open
-# Then share http://<mac-tailscale-hostname>:8091/ with colleagues on the tailnet
-```
-
-Tailscale encrypts the transport between devices, so plain HTTP on the tailnet is
-fine. **Anyone on your tailnet** can reach the server while it's running — stop it
-when done sharing: `lsof -ti tcp:<port> | xargs kill`.
 
 ## Two URDFs side-by-side
 

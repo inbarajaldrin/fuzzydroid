@@ -1,4 +1,5 @@
 """Tests for fuzzydroid_fusion.doctor."""
+import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -6,6 +7,7 @@ import pytest
 
 from fuzzydroid_fusion import _common
 from fuzzydroid_fusion import doctor as fd_doctor
+from tests.conftest import dir_link
 
 
 class TestCheckStateFile:
@@ -59,33 +61,125 @@ class TestCheckPyprojectDrift:
         assert "not found" in check.message.lower()
 
 
-class TestCheckSymlink:
-    def test_valid_symlink_passes(self, tmp_path):
-        source = tmp_path / "source"
-        source.mkdir()
-        link = tmp_path / "link"
-        link.symlink_to(source, target_is_directory=True)
-        state = {"addin_symlink_path": str(link)}
-        check = fd_doctor.check_addin_symlink(state)
-        assert check.ok is True
+class TestWindowsVenvLayout:
+    def test_windows_lib_site_packages_is_found(self, tmp_path):
+        venv = tmp_path / "venv"
+        site = venv / "Lib" / "site-packages"
+        site.mkdir(parents=True)
+        assert fd_doctor._venv_site_packages(venv) == [site]
 
-    def test_missing_symlink_fails(self, tmp_path):
-        state = {"addin_symlink_path": str(tmp_path / "missing")}
-        check = fd_doctor.check_addin_symlink(state)
-        assert check.ok is False
+    def test_posix_lib_python_site_packages_is_found(self, tmp_path):
+        venv = tmp_path / "venv"
+        site = venv / "lib" / "python3.11" / "site-packages"
+        site.mkdir(parents=True)
+        assert site in fd_doctor._venv_site_packages(venv)
 
-    def test_real_dir_not_symlink_fails(self, tmp_path):
-        real = tmp_path / "real"
-        real.mkdir()
-        state = {"addin_symlink_path": str(real)}
-        check = fd_doctor.check_addin_symlink(state)
-        assert check.ok is False
-        assert "not a symlink" in check.message.lower()
+    def test_no_site_packages_is_empty(self, tmp_path):
+        assert fd_doctor._venv_site_packages(tmp_path / "venv") == []
 
-    def test_missing_key_in_state_fails(self):
-        check = fd_doctor.check_addin_symlink({})
-        assert check.ok is False
-        assert "addin_symlink_path" in check.message
+    def test_windows_file_url_becomes_drive_path(self, monkeypatch):
+        """pip writes file:///C:/... on Windows; the drive must not keep a leading slash."""
+        import nturl2path
+        monkeypatch.setattr(fd_doctor, "url2pathname", nturl2path.url2pathname)
+        p = fd_doctor._file_url_to_path("file:///C:/Users/a%20b/fuzzydroid_fusion")
+        assert str(p).replace("/", "\\") == "C:\\Users\\a b\\fuzzydroid_fusion"
+
+    def test_posix_file_url_is_unquoted(self):
+        p = fd_doctor._file_url_to_path("file:///tmp/a%20b/pkg")
+        assert p == Path("/tmp/a b/pkg")
+
+
+class TestTheAddin:
+    """The add-in at AddIns/fusion_bridge is installed as the state file
+    records, and is what the add-in list and the bridge row compare against."""
+
+    @pytest.fixture
+    def machine(self, tmp_path):
+        from fuzzydroid_fusion.core import addin_install
+        installed = tmp_path / "AddIns" / "fusion_bridge"
+        installed.mkdir(parents=True)
+        (installed / "fusion_bridge.py").write_text("# 1.1.0\n")
+        checkout = tmp_path / "checkout" / "plugins" / "fusion" / "addin" / "fusion_bridge"
+        checkout.mkdir(parents=True)
+        (checkout / "fusion_bridge.py").write_text("# checkout\n")
+        lst = tmp_path / "Autodesk Fusion 360" / "USER" / "JSLoadedScriptsinfo"
+        lst.parent.mkdir(parents=True)
+        state = {"addin_path": str(installed), "addin_mode": "copy",
+                 "addin_digest": addin_install.digest(installed)}
+        return {"installed": installed, "checkout": checkout, "list": lst, "state": state}
+
+    @staticmethod
+    def dev_link(machine):
+        import shutil
+        shutil.rmtree(machine["installed"])
+        dir_link(machine["checkout"], machine["installed"])
+        machine["state"].update(addin_mode="dev-link", addin_dev_source=str(machine["checkout"]))
+        del machine["state"]["addin_digest"]
+
+    def test_a_copy_passes_naming_the_mode(self, machine):
+        check = fd_doctor.check_addin(machine["state"])
+        assert check.ok and check.message == f"copy in {machine['installed']}"
+
+    def test_a_dev_link_passes_naming_the_checkout(self, machine):
+        self.dev_link(machine)
+        check = fd_doctor.check_addin(machine["state"])
+        assert check.ok and check.message == (
+            f"dev link: {machine['installed']} -> {machine['checkout']} (development mode)")
+
+    def test_an_install_that_does_not_match_the_recorded_mode_fails(self, machine):
+        machine["state"]["addin_mode"] = "dev-link"
+        machine["state"]["addin_dev_source"] = str(machine["checkout"])
+        check = fd_doctor.check_addin(machine["state"])
+        assert not check.ok and "is a copy" in check.message
+        self.dev_link(machine)
+        machine["state"]["addin_mode"] = "copy"
+        check = fd_doctor.check_addin(machine["state"])
+        assert not check.ok and "copy recorded" in check.message
+
+    def test_a_copy_whose_files_changed_fails_and_says_setup_keeps_them(self, machine):
+        (machine["installed"] / "fusion_bridge.py").write_text("# edited by hand\n")
+        check = fd_doctor.check_addin(machine["state"])
+        assert not check.ok and "differ from the copy setup installed" in check.message
+        assert "addin-backups" in check.message
+
+    @pytest.mark.parametrize("state", [
+        {}, {"addin_symlink_path": "/AddIns/fusion_bridge"}], ids=["empty", "a linked install's"])
+    def test_a_state_file_naming_no_installed_addin_fails_until_setup_runs(self, state):
+        check = fd_doctor.check_addin(state)
+        assert not check.ok and "re-run fusion setup workflow" in check.message
+
+    def test_a_missing_install_fails(self, machine):
+        import shutil
+        shutil.rmtree(machine["installed"])
+        check = fd_doctor.check_addin(machine["state"])
+        assert not check.ok and check.message.startswith("missing: ")
+
+    def test_the_list_and_the_bridge_compare_against_the_installed_folder(self, machine, monkeypatch):
+        """An earlier install's checkout entry is stale; only the installed folder passes."""
+        from fuzzydroid_fusion.core import addin_install
+        machine["list"].write_text(json.dumps({"loadedScripts": [
+            _bridge_entry(machine["installed"]), _bridge_entry(machine["checkout"])]}))
+        check = fd_doctor.check_addin_list(machine["state"], [machine["list"]])
+        assert not check.ok and str(machine["checkout"]) in check.message
+        monkeypatch.setattr("fuzzydroid_fusion.core.bridge.resolve",
+                            lambda: ({"transport": "uds", "path": "/tmp/fusion_bridge.sock"}, []))
+        for serving, ok in ((machine["installed"], True), (machine["checkout"], False)):
+            monkeypatch.setattr("fuzzydroid_fusion.core.bridge.ping", lambda s=serving: {
+                "status": "ok", "addin_path": str(s), "addin_fingerprint": addin_install.fingerprint(s)})
+            assert fd_doctor.check_bridge_ping(machine["state"]).ok is ok
+
+    def test_in_dev_mode_the_checkout_behind_the_link_is_installed(self, machine, monkeypatch):
+        from fuzzydroid_fusion.core import addin_install
+        self.dev_link(machine)
+        machine["list"].write_text(json.dumps({"loadedScripts": [
+            _bridge_entry(machine["installed"]), _bridge_entry(machine["checkout"])]}))
+        assert fd_doctor.check_addin_list(machine["state"], [machine["list"]]).ok
+        monkeypatch.setattr("fuzzydroid_fusion.core.bridge.resolve",
+                            lambda: ({"transport": "uds", "path": "/tmp/fusion_bridge.sock"}, []))
+        monkeypatch.setattr("fuzzydroid_fusion.core.bridge.ping", lambda: {
+            "status": "ok", "addin_path": str(machine["checkout"]),
+            "addin_fingerprint": addin_install.fingerprint(machine["checkout"])})
+        assert fd_doctor.check_bridge_ping(machine["state"]).ok
 
 
 class TestCheckVenv:
@@ -112,29 +206,126 @@ class TestCheckVenv:
 class TestCheckBridgePing:
     def test_no_live_endpoint_returns_fail(self, monkeypatch):
         monkeypatch.setattr(
-            "fuzzydroid_fusion.core.bridge.resolve_endpoint", lambda: None
+            "fuzzydroid_fusion.core.bridge.resolve", lambda: (None, [])
         )
         check = fd_doctor.check_bridge_ping()
         assert check.ok is False
         assert "no live endpoint" in check.message.lower()
 
-    def test_live_tcp_endpoint_returns_pass(self, monkeypatch):
-        monkeypatch.setattr(
-            "fuzzydroid_fusion.core.bridge.resolve_endpoint",
-            lambda: {"transport": "tcp", "host": "127.0.0.1", "port": 9999},
-        )
+    def test_a_fusion_running_an_add_in_that_serves_tcp_fails_typed(self, monkeypatch):
+        monkeypatch.setattr("fuzzydroid_fusion.core.bridge.resolve", lambda: (None, []))
+        monkeypatch.setattr("fuzzydroid_fusion.core.bridge.legacy_tcp_pid", lambda: 4272)
+        monkeypatch.setattr("fuzzydroid_fusion.core.lifecycle.fusion_pids", lambda: [4272])
         check = fd_doctor.check_bridge_ping()
-        assert check.ok is True
-        assert "tcp:127.0.0.1:9999" in check.message
+        assert check.ok is False and check.message.startswith("bridge_serves_tcp: ")
+        assert "File > Exit" in check.message
 
     def test_live_uds_endpoint_returns_pass(self, monkeypatch):
         monkeypatch.setattr(
-            "fuzzydroid_fusion.core.bridge.resolve_endpoint",
-            lambda: {"transport": "uds", "path": "/tmp/fusion_bridge.sock"},
+            "fuzzydroid_fusion.core.bridge.resolve",
+            lambda: ({"transport": "uds", "path": "/tmp/fusion_bridge.sock"}, []),
         )
         check = fd_doctor.check_bridge_ping()
         assert check.ok is True
         assert "uds:/tmp/fusion_bridge.sock" in check.message
+
+
+class TestServingCopy:
+    """doctor's bridge row fails typed when a copy other than the installed one
+    serves, or the installed one runs older code than its files hold."""
+
+    @pytest.fixture
+    def state(self, tmp_path, monkeypatch):
+        installed = tmp_path / "AddIns" / "fusion_bridge"
+        (installed / "commands").mkdir(parents=True)
+        (installed / "commands" / "entry.py").write_text("VERSION = '1.1.0'\n")
+        monkeypatch.setattr("fuzzydroid_fusion.core.bridge.resolve",
+                            lambda: ({"transport": "uds", "path": "/tmp/fusion_bridge.sock"}, []))
+        return {"addin_path": str(installed), "installed": installed}
+
+    def pong(self, state, **extra):
+        from fuzzydroid_fusion.core import addin_install
+        return dict({"status": "ok", "addin_path": str(state["installed"].resolve()),
+                     "addin_fingerprint": addin_install.fingerprint(state["installed"])}, **extra)
+
+    def test_the_installed_copy_passes(self, state, monkeypatch):
+        monkeypatch.setattr("fuzzydroid_fusion.core.bridge.ping", lambda: self.pong(state))
+        check = fd_doctor.check_bridge_ping(state)
+        assert check.ok is True and str(state["installed"].resolve()) in check.message
+        assert "fingerprint" in check.message
+
+    @pytest.mark.parametrize("serving", ["/plugins/fusion/1.0.0/addin/fusion_bridge", None])
+    def test_another_copy_fails_naming_both(self, state, monkeypatch, serving):
+        monkeypatch.setattr("fuzzydroid_fusion.core.bridge.ping",
+                            lambda: {"status": "ok", **({"addin_path": serving} if serving else {})})
+        check = fd_doctor.check_bridge_ping(state)
+        assert check.ok is False and check.message.startswith("bridge_not_installed_copy: ")
+        assert str(state["installed"].resolve()) in check.message
+        assert (serving or "reports no `addin_path`") in check.message
+        assert "setup workflow while Fusion is closed" in check.message
+
+    def test_older_code_than_the_installed_files_needs_a_restart(self, state, monkeypatch):
+        """Setup replaced the add-in's files while Fusion ran the earlier ones."""
+        loaded = self.pong(state)
+        monkeypatch.setattr("fuzzydroid_fusion.core.bridge.ping", lambda: loaded)
+        (state["installed"] / "commands" / "entry.py").write_text("VERSION = '1.2.0'\n")
+        check = fd_doctor.check_bridge_ping(state)
+        assert not check.ok and check.message.startswith("bridge_restart_required: ")
+        assert "`fzd-fusion quit`, then `fzd-fusion launch`" in check.message
+
+    def test_an_addin_reporting_no_fingerprint_needs_a_restart(self, state, monkeypatch):
+        monkeypatch.setattr("fuzzydroid_fusion.core.bridge.ping",
+                            lambda: self.pong(state, addin_fingerprint=None))
+        check = fd_doctor.check_bridge_ping(state)
+        assert not check.ok and "reports no fingerprint" in check.message
+
+
+def _bridge_entry(folder, **extra):
+    return dict({"name": "fusion_bridge", "path": f"{folder}/fusion_bridge.py", "location": 3,
+                 "isRemoved": False, "isFavorite": False, "runOnStartup": True}, **extra)
+
+
+class TestCheckAddinList:
+    @pytest.fixture
+    def fusion(self, tmp_path):
+        installed = tmp_path / "plugin" / "fusion_bridge"
+        installed.mkdir(parents=True)
+        old = tmp_path / "old" / "fusion_bridge"
+        old.mkdir(parents=True)
+        link = tmp_path / "AddIns" / "fusion_bridge"
+        link.parent.mkdir()
+        dir_link(installed, link)
+        lst = tmp_path / "Autodesk Fusion 360" / "USER" / "JSLoadedScriptsinfo"
+        lst.parent.mkdir(parents=True)
+        return {"installed": installed, "old": old, "link": link, "list": lst,
+                "state": {"addin_path": str(link)}}
+
+    def write(self, fusion, *entries):
+        fusion["list"].write_text(json.dumps({"loadedScripts": list(entries)}, indent="\t"))
+
+    def test_only_the_link_and_its_real_path_pass(self, fusion):
+        self.write(fusion, _bridge_entry(fusion["installed"]), _bridge_entry(fusion["link"]))
+        check = fd_doctor.check_addin_list(fusion["state"], [fusion["list"]])
+        assert check.ok is True, check.message
+
+    def test_stale_entries_are_listed_with_the_remedy(self, fusion, tmp_path):
+        gone = tmp_path / "deleted-worktree" / "fusion_bridge"
+        self.write(fusion, _bridge_entry(gone), _bridge_entry(fusion["link"]), _bridge_entry(fusion["old"]),
+                   {"name": "Other", "path": f"{fusion['old']}/Other.py"})
+        check = fd_doctor.check_addin_list(fusion["state"], [fusion["list"]])
+        assert check.ok is False
+        assert f"{gone} (missing) in {fusion['list']}" in check.message
+        assert f"{fusion['old']} in {fusion['list']}" in check.message
+        assert "quit Fusion and re-run fusion setup workflow" in check.message
+        assert "Other" not in check.message
+
+    def test_no_list_yet_passes(self, fusion):
+        assert fd_doctor.check_addin_list(fusion["state"], []).ok is True
+
+    def test_an_unreadable_list_fails(self, fusion):
+        fusion["list"].write_text("{not json")
+        check = fd_doctor.check_addin_list(fusion["state"], [fusion["list"]])
+        assert check.ok is False and "unreadable" in check.message
 
 
 class TestEditableInstallTarget:
@@ -149,9 +340,10 @@ class TestEditableInstallTarget:
         dist = site / "fuzzydroid_fusion-0.2.0.dist-info"
         dist.mkdir(parents=True)
         target = (plugin_root / "lib" / "fuzzydroid_fusion").resolve()
-        from urllib.parse import quote
+        url = target.as_uri()  # as pip writes it
+        assert "untitled%20folder" in url
         (dist / "direct_url.json").write_text(_json.dumps(
-            {"url": "file://" + quote(str(target)), "dir_info": {"editable": True}}))
+            {"url": url, "dir_info": {"editable": True}}))
         check = fd_doctor.check_editable_install_target(
             {"venv_path": str(venv)}, plugin_root)
         assert check.ok is True, check.message
@@ -183,11 +375,11 @@ class TestRunDoctor:
         (venv / "bin").mkdir(parents=True)
         (venv / "bin" / "python").touch()
 
-        # Valid symlink
-        source = tmp_path / "addin-source"
-        source.mkdir()
-        link = tmp_path / "addin-link"
-        link.symlink_to(source, target_is_directory=True)
+        # The add-in, copied into AddIns
+        from fuzzydroid_fusion.core import addin_install
+        installed = tmp_path / "AddIns" / "fusion_bridge"
+        installed.mkdir(parents=True)
+        (installed / "fusion_bridge.py").write_text("")
 
         # Valid pyproject + matching hash, bundled inside plugin_root
         plugin_root = tmp_path / "plugin"
@@ -201,7 +393,7 @@ class TestRunDoctor:
         dist_info.mkdir(parents=True)
         target = (plugin_root / "lib" / "fuzzydroid_fusion").resolve()
         (dist_info / "direct_url.json").write_text(
-            '{"url":"file://' + str(target) + '","dir_info":{"editable":true}}'
+            json.dumps({"url": target.as_uri(), "dir_info": {"editable": True}})
         )
 
         _common.save_state(
@@ -209,15 +401,20 @@ class TestRunDoctor:
             {
                 "plugin_version": "0.2.0",
                 "venv_path": str(venv),
-                "addin_symlink_path": str(link),
+                "addin_path": str(installed),
+                "addin_mode": "copy",
+                "addin_digest": addin_install.digest(installed),
                 "pyproject_hash": _common.hash_file(pyproject),
             },
         )
 
         monkeypatch.setattr(
-            "fuzzydroid_fusion.core.bridge.resolve_endpoint",
-            lambda: {"transport": "uds", "path": "/tmp/fusion_bridge.sock"},
+            "fuzzydroid_fusion.core.bridge.resolve",
+            lambda: ({"transport": "uds", "path": "/tmp/fusion_bridge.sock"}, []),
         )
+        monkeypatch.setattr("fuzzydroid_fusion.core.bridge.ping", lambda: {
+            "status": "ok", "addin_path": str(installed),
+            "addin_fingerprint": addin_install.fingerprint(installed)})
         rc = fd_doctor.run_doctor(plugin_root=plugin_root)
 
         assert rc == 0

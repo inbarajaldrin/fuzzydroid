@@ -39,15 +39,20 @@ upstream CAD ships without a real assembly tree.
 ### Run the export
 
 ```bash
-# Defaults: ./outputs/<doc_name>_urdf, pkg=<doc>_pkg, robot=<doc>
+# Defaults, in your working folder: outputs/<document>_urdf, package <name>_description, robot <name>
 fzd-fusion --json export urdf
 
 # Or be explicit:
 fzd-fusion --json export urdf \
-  --path ./outputs/scara_urdf \
+  --path outputs/scara_urdf \
   --pkg-name scara_description \
   --robot-name scara_arm
 ```
+
+`<document>` is the document's name as a file name, and `<name>` that name as
+a ROS name: lowercase letters, digits and `_`
+([cli-commands](../../../cli-commands.md#export)). A folder holding anything
+but an earlier export of the same document is refused (`export_exists`).
 
 ### Output structure
 

@@ -16,18 +16,30 @@ doing without asking it, and tests can run without Fusion:
 A file Fusion is still writing, or one deleted while it is read, raises
 `StateFileError`, never a parser traceback.
 
-Paths are macOS paths; Fusion keeps the same files under %APPDATA% on Windows,
-but `launch` and `quit` are macOS-only.
+Fusion keeps the same files, with the same names and formats, under
+``~/Library/Application Support/Autodesk`` on macOS and under
+``%LOCALAPPDATA%\\Autodesk`` on Windows.
 """
 from __future__ import annotations
 
+import os
 import re
+import sys
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterable, Optional
 
-AUTODESK_SUPPORT = Path.home() / "Library" / "Application Support" / "Autodesk"
+
+def autodesk_support(platform: str = sys.platform) -> Path:
+    """The folder holding Fusion's per-user state and the crash reporter's."""
+    if platform == "win32":
+        local = os.environ.get("LOCALAPPDATA")
+        return (Path(local) if local else Path.home() / "AppData" / "Local") / "Autodesk"
+    return Path.home() / "Library" / "Application Support" / "Autodesk"
+
+
+AUTODESK_SUPPORT = autodesk_support()
 FUSION_SUPPORT = AUTODESK_SUPPORT / "Autodesk Fusion 360"
 CER_DIR = AUTODESK_SUPPORT / "CER"
 
@@ -48,13 +60,25 @@ class StateFileError(Exception):
 # (kind, substrings that must all appear in the line). First match wins, so
 # more specific patterns come first. Every pattern is copied from a real log.
 _LOG_PATTERNS: list[tuple[str, tuple[str, ...]]] = [
+    # Signing in, logged before Fusion knows the user (see `pre_sign_in_log_dir`).
+    # A signed-in start ends the login at once; a signed-out one shows the
+    # sign-in window, whose thread is logged, and ends the login only once
+    # the user has signed in.
+    ("signed_in", ("Ns::BaseAuth::globalInstance()->login", " END")),
+    ("sign_in_started", ("Ns::BaseAuth::globalInstance()->login START",)),
+    ("sign_in_shown", ("QTSignInDialog::",)),
     ("addins_start", ("runScriptsOnStartup() START",)),
     ("addins_end", ("runScriptsOnStartup()", " END")),
     ("bridge_addin_running", ("Running Add-In Name:fusion_bridge ",)),
+    # A copy of the add-in that is not the installed one (or cannot tell) says why it stays idle.
+    ("bridge_addin_idle", ("Fusion Bridge: idle: ",)),
     ("recovery_dialog_pending", ("set show recovery document",)),
     ("startup_complete", ("PERF: StartupCompleteTask", " END")),
     # After startup Fusion opens its default "Untitled" design in this task.
     ("default_document_ready", ("PERF: CreateNewDocTask ", " END")),
+    # On Windows it opens its Home tab instead and no document. On macOS the
+    # Home tab logs this a few seconds before the default document exists.
+    ("home_tab_opened", ("[SingleBrowserHomeTabController] End of Launch",)),
     ("exit_requested", ("UIApplication::executeExit",)),
     ("exit_requested", ("execute_raw: ExitApplicationCommand",)),
     ("upload_dialog_paused", ("Pause jobs in UploadShutdownDialog",)),
@@ -131,8 +155,9 @@ def assistant_panel_state(events: Iterable[LogEvent]) -> str:
 class LogFollower:
     """Reads a growing log from a byte offset, one complete line at a time.
 
-    `from_start=False` starts at the current end. A log that does not exist,
-    or disappears while followed, raises `StateFileError`.
+    Lines come without their ending, LF or CRLF. `from_start=False` starts
+    at the current end. A log that does not exist, or disappears while
+    followed, raises `StateFileError`.
     """
 
     def __init__(self, path: Path, from_start: bool = True):
@@ -154,7 +179,7 @@ class LogFollower:
         text = self._partial + data.decode("utf-8", errors="replace")
         lines = text.split("\n")
         self._partial = lines.pop()
-        return lines
+        return [ln[:-1] if ln.endswith("\r") else ln for ln in lines]  # Windows logs end lines CRLF
 
     def read_new_events(self) -> list[LogEvent]:
         return scan_log(self.read_new_lines())
@@ -166,15 +191,35 @@ def log_dirs(support: Optional[Path] = None) -> list[Path]:
     return sorted(p for p in support.glob("*/logs") if p.is_dir())
 
 
+def pre_sign_in_log_dir(support: Optional[Path] = None) -> Path:
+    """Where Fusion logs a start until the user is known: ``Neutron Platform/logs``
+    beside its support folder. Once signed in, it goes on in a new log in the
+    user's ``logs`` folder."""
+    support = FUSION_SUPPORT if support is None else support
+    return support.parent / "Neutron Platform" / "logs"
+
+
+def newest_pre_sign_in_log(support: Optional[Path] = None,
+                           born_after: Optional[float] = None) -> Optional[Path]:
+    """The newest log of a start's sign-in phase, as `newest_log` picks one."""
+    folder = pre_sign_in_log_dir(support)
+    return _newest([folder] if folder.is_dir() else [], born_after)
+
+
 def newest_log(support: Optional[Path] = None, born_after: Optional[float] = None) -> Optional[Path]:
     """The most recently written app log, optionally only one created after a time.
 
-    Fusion runs as a single instance and opens a fresh AppLogFile per launch,
-    so the newest log born after the process started is that process's log.
-    A log deleted while the folder is listed is no candidate.
+    Fusion opens a fresh AppLogFile per launch, so while one Fusion process
+    runs, the newest log born after it started is its log (`launch` and
+    `quit` refuse to go on while more than one runs). A log deleted while
+    the folder is listed is no candidate.
     """
+    return _newest(log_dirs(support), born_after)
+
+
+def _newest(folders: list[Path], born_after: Optional[float]) -> Optional[Path]:
     best: Optional[tuple[float, Path]] = None
-    for d in log_dirs(support):
+    for d in folders:
         for p in d.glob(LOG_GLOB):
             try:
                 st = p.stat()
@@ -186,6 +231,22 @@ def newest_log(support: Optional[Path] = None, born_after: Optional[float] = Non
             if best is None or st.st_mtime > best[0]:
                 best = (st.st_mtime, p)
     return best[1] if best else None
+
+
+def last_log_write_before(when: float, support: Optional[Path] = None) -> Optional[float]:
+    """When an earlier Fusion on this computer last wrote its app log: the
+    newest modification time before `when` among the logs, or None if none is
+    older. A Fusion that ended without a clean exit stopped writing then."""
+    latest: Optional[float] = None
+    for d in log_dirs(support):
+        for p in d.glob(LOG_GLOB):
+            try:
+                mtime = p.stat().st_mtime
+            except FileNotFoundError:
+                continue
+            if mtime < when and (latest is None or mtime > latest):
+                latest = mtime
+    return latest
 
 
 def user_dir_of_log(log: Path) -> Path:

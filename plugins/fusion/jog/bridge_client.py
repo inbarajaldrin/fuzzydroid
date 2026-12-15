@@ -1,12 +1,19 @@
-# Minimal client for the fusion_bridge add-in socket (stdlib only).
+# Minimal client for the fusion_bridge add-in's socket or named pipe (stdlib only).
 #
-# Endpoint discovery mirrors the add-in: ~/.config/fuzzydroid/fusion_bridge.json
-# describes either a Unix domain socket (macOS/Linux) or TCP (Windows).
+# Endpoint discovery mirrors the add-in: fusion_bridge.json in the fuzzydroid
+# config folder describes a Unix domain socket (macOS/Linux) or a named pipe
+# (Windows). A pipe is opened through the add-in's own winpipe module: only a
+# bridge pipe of this computer, owned by the account its name carries, with
+# the bridge's access list.
 
+import importlib.util
 import json
 import os
 import socket
 from pathlib import Path
+
+_WINPIPE = Path(__file__).resolve().parents[1] / 'addin' / 'fusion_bridge' / 'lib' / 'winpipe.py'
+_winpipe = None
 
 
 def _config_dir():
@@ -15,6 +22,17 @@ def _config_dir():
     else:
         base = Path.home() / '.config'
     return base / 'fuzzydroid'
+
+
+def winpipe():
+    """The add-in's named pipe module (Windows), loaded from the plugin."""
+    global _winpipe
+    if _winpipe is None:
+        spec = importlib.util.spec_from_file_location('fzd_jog_winpipe', _WINPIPE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _winpipe = module
+    return _winpipe
 
 
 def discover():
@@ -26,26 +44,36 @@ def discover():
     return json.loads(path.read_text())
 
 
+def _connect(info, timeout):
+    """A connection to the endpoint `info`, waiting at most `timeout` seconds
+    on it: a socket, or a winpipe connection, which has the same calls."""
+    if info.get('transport') == 'pipe':
+        return winpipe().connect(info['pipe'], timeout)
+    if info.get('transport') != 'uds':
+        raise ConnectionError(f"the bridge advertises {info.get('transport')!r}, which this client "
+                              'does not use: quit Fusion (File > Exit), run the Fusion plugin\'s '
+                              'setup, then start Fusion again')
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(timeout)
+    sock.connect(info['path'])
+    return sock
+
+
 def request(payload, timeout=60.0):
-    """Send one JSON command to the bridge, return the parsed response dict."""
-    info = discover()
-    if info.get('transport') == 'tcp':
-        sock = socket.create_connection((info['host'], info['port']), timeout=timeout)
-    else:
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        sock.settimeout(timeout)
-        sock.connect(info['path'])
+    """Send one JSON command to the bridge, return the parsed response dict.
+    Raises TimeoutError (socket.timeout) when no reply comes within `timeout`."""
+    conn = _connect(discover(), timeout)
     try:
-        sock.sendall((json.dumps(payload) + '\n').encode('utf-8'))
+        conn.sendall((json.dumps(payload) + '\n').encode('utf-8'))
         buf = b''
         while b'\n' not in buf:
-            chunk = sock.recv(65536)
+            chunk = conn.recv(65536)
             if not chunk:
                 raise ConnectionError('Bridge closed the connection mid-response')
             buf += chunk
         return json.loads(buf.split(b'\n', 1)[0].decode('utf-8'))
     finally:
-        sock.close()
+        conn.close()
 
 
 def exec_python(code, timeout=60.0):

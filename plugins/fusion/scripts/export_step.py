@@ -1,29 +1,30 @@
 """Export the currently open Fusion 360 document as a STEP file.
 
-Usage: Set OUTPUT_PATH before executing. Defaults to /tmp/<docname>.step
+Usage: set OUTPUT_PATH to the absolute path of the file to write before
+executing; the script refuses to run without one. `fzd-fusion export step`
+does the same with defaults, and records the export for `fzd-fusion quit`.
 
 Execute in Fusion's TEXT COMMANDS (Python mode):
   exec(open('/path/to/export_step.py').read())
 """
+import os
+
 import adsk.core, adsk.fusion
 
-OUTPUT_PATH = ""  # <-- Set this, or leave empty for auto-naming to /tmp/
+OUTPUT_PATH = ""  # <-- Set this: an absolute path ending in .step
+
+if not os.path.isabs(OUTPUT_PATH):
+    raise ValueError("Set OUTPUT_PATH to the absolute path of the .step file to write.")
 
 app = adsk.core.Application.get()
 doc = app.activeDocument
 design = adsk.fusion.Design.cast(app.activeProduct)
 root = design.rootComponent
 
-if not OUTPUT_PATH:
-    safe_name = doc.name.replace(" ", "_").replace("/", "_")
-    OUTPUT_PATH = f"/tmp/{safe_name}.step"
-
 exportMgr = design.exportManager
 opts = exportMgr.createSTEPExportOptions(OUTPUT_PATH, root)
 exportMgr.execute(opts)
+if not os.path.isfile(OUTPUT_PATH):
+    raise RuntimeError(f"Fusion wrote no STEP file at {OUTPUT_PATH}")
 
-result = f"STEP export successful!\nFile: {OUTPUT_PATH}\nDocument: {doc.name}\n"
-with open("/tmp/f360_export_result.txt", "w") as f:
-    f.write(result)
-
-print(result)
+print(f"STEP export written: {OUTPUT_PATH} ({doc.name})")

@@ -1,10 +1,17 @@
 """Tests for fuzzydroid_fusion._common (vendored fleet plumbing)."""
+import os
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from fuzzydroid_fusion import _common
+
+
+@pytest.fixture
+def mac_home(monkeypatch):
+    """A macOS user's home, on any OS (Windows' Path.home() ignores HOME)."""
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: Path("/Users/alice")))
 
 
 class TestDetectOS:
@@ -27,8 +34,7 @@ class TestDetectOS:
 
 
 class TestPluginVenvPath:
-    def test_macos_uses_local_share(self, monkeypatch):
-        monkeypatch.setenv("HOME", "/Users/alice")
+    def test_macos_uses_local_share(self, mac_home):
         with patch("platform.system", return_value="Darwin"):
             assert _common.plugin_venv_path("fusion") == Path(
                 "/Users/alice/.local/share/fuzzydroid/fusion/venv"
@@ -48,15 +54,13 @@ class TestPluginVenvPath:
             with pytest.raises(RuntimeError, match="LOCALAPPDATA"):
                 _common.plugin_venv_path("fusion")
 
-    def test_each_plugin_gets_own_venv(self, monkeypatch):
-        monkeypatch.setenv("HOME", "/Users/alice")
+    def test_each_plugin_gets_own_venv(self, mac_home):
         with patch("platform.system", return_value="Darwin"):
             assert _common.plugin_venv_path("fusion") != _common.plugin_venv_path("isaacsim")
 
 
 class TestConfigDir:
-    def test_macos_uses_xdg_config(self, monkeypatch):
-        monkeypatch.setenv("HOME", "/Users/alice")
+    def test_macos_uses_xdg_config(self, mac_home):
         with patch("platform.system", return_value="Darwin"):
             assert _common.config_dir() == Path("/Users/alice/.config/fuzzydroid")
 
@@ -164,18 +168,54 @@ class TestHashFile:
         int(h, 16)
 
 
-class TestIsUvAvailable:
-    def test_returns_true_when_uv_on_path(self):
-        with patch("shutil.which", return_value="/usr/local/bin/uv"):
-            assert _common.is_uv_available() is True
+UV = "/opt/uv/bin/uv"
 
-    def test_returns_false_when_uv_missing(self):
-        with patch("shutil.which", return_value=None):
-            assert _common.is_uv_available() is False
+
+@pytest.fixture
+def uv(monkeypatch):
+    """uv, found on PATH at UV."""
+    monkeypatch.setattr(_common, "find_program", lambda name: UV if name == "uv" else None)
+
+
+def _program(folder, name):
+    """An executable file `name` (a .exe on Windows) in `folder`."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / (name + (".exe" if os.name == "nt" else ""))
+    path.write_text("")
+    path.chmod(0o755)
+    return path
+
+
+class TestIsUvAvailable:
+    def test_returns_true_when_uv_on_path(self, uv):
+        assert _common.is_uv_available() is True
+
+    def test_returns_false_when_uv_missing(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("PATH", str(tmp_path))
+        assert _common.is_uv_available() is False
+
+
+class TestFindProgram:
+    def test_it_is_found_in_a_folder_path_names(self, monkeypatch, tmp_path):
+        uv = _program(tmp_path / "bin", "uv")
+        monkeypatch.setenv("PATH", os.pathsep.join([str(tmp_path / "none"), str(tmp_path / "bin")]))
+        assert _common.find_program("uv") == str(uv)
+
+    def test_one_in_the_current_folder_is_never_found(self, monkeypatch, tmp_path):
+        """Windows runs a program named by its bare name from the current
+        folder before PATH, as a relative PATH entry does anywhere."""
+        planted = tmp_path / "planted"
+        _program(planted, "uv")
+        uv = _program(tmp_path / "bin", "uv")
+        monkeypatch.chdir(planted)
+        monkeypatch.setenv("PATH", os.pathsep.join(["", ".", "planted", str(tmp_path / "bin")]))
+        assert _common.find_program("uv") == str(uv)
+        monkeypatch.setenv("PATH", os.pathsep.join(["", "."]))
+        assert _common.find_program("uv") is None
 
 
 class TestEnsureVenv:
-    def test_creates_venv_when_missing(self, tmp_path):
+    def test_creates_venv_when_missing(self, tmp_path, uv):
         venv = tmp_path / "venv"
         with patch("subprocess.run") as mock_run, \
              patch("platform.system", return_value="Darwin"):
@@ -184,7 +224,7 @@ class TestEnsureVenv:
 
         mock_run.assert_called_once()
         cmd = mock_run.call_args[0][0]
-        assert cmd[0] == "uv"
+        assert cmd[0] == UV
         assert cmd[1] == "venv"
         assert cmd[2] == str(venv)
         python_idx = cmd.index("--python")
@@ -199,7 +239,7 @@ class TestEnsureVenv:
             _common.ensure_venv(venv, python_version="3.11")
         mock_run.assert_not_called()
 
-    def test_raises_venv_error_on_uv_failure(self, tmp_path):
+    def test_raises_venv_error_on_uv_failure(self, tmp_path, uv):
         venv = tmp_path / "venv"
         with patch("subprocess.run") as mock_run, \
              patch("platform.system", return_value="Darwin"):
@@ -212,7 +252,7 @@ class TestEnsureVenv:
 
 
 class TestInstallEditable:
-    def test_invokes_uv_pip_install_editable(self, tmp_path):
+    def test_invokes_uv_pip_install_editable(self, tmp_path, uv):
         venv = tmp_path / "venv"
         (venv / "bin").mkdir(parents=True)
         (venv / "bin" / "python").touch()
@@ -227,13 +267,13 @@ class TestInstallEditable:
 
         mock_run.assert_called_once()
         cmd = mock_run.call_args[0][0]
-        assert cmd[:3] == ["uv", "pip", "install"]
+        assert cmd[:3] == [UV, "pip", "install"]
         python_idx = cmd.index("--python")
         assert cmd[python_idx + 1] == str(venv / "bin" / "python")
         e_idx = cmd.index("-e")
         assert cmd[e_idx + 1] == str(package)
 
-    def test_raises_on_install_failure(self, tmp_path):
+    def test_raises_on_install_failure(self, tmp_path, uv):
         venv = tmp_path / "venv"
         (venv / "bin").mkdir(parents=True)
         (venv / "bin" / "python").touch()

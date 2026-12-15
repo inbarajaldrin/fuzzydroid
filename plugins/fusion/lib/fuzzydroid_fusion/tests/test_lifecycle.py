@@ -1,14 +1,17 @@
 """Tests for the Fusion launch/quit logic that runs without Fusion.
 
-Log lines and XML layouts follow a real Fusion 2706.1.17 install, with neutral names, ids and times.
+Log lines and XML layouts follow real Fusion installs (2706.1.17 on macOS, 2707.1.23 on Windows),
+with neutral names, ids and times.
 """
-import os
+import socket
 import sys
 import time
+from datetime import datetime
+from pathlib import Path
 
 import pytest
 
-from fuzzydroid_fusion.core import bridge, lifecycle
+from fuzzydroid_fusion.core import bridge, desktop, lifecycle
 from fuzzydroid_fusion.core import fusion_state as fs
 
 Q = "/Users/u/Library/Application Support/Autodesk/Autodesk Fusion 360/USER/W.login/Q/00000000.f3d"
@@ -45,6 +48,15 @@ REAL_LINES = {
     "assistant_created": "20260101T120025 I .22453065 [ADP] PanelCreateAssistant window: %p36605166336",
     "assistant_ready": "20260101T120031 I 22453066 [AA] React app reported panelReady — userPrompt listener is "
                        "active",
+    # The sign-in phase, logged under Neutron Platform/logs before Fusion knows the user.
+    "sign_in_started": "20260101T120008 I .1 (total 15.616s diff 0.000s) PERF: "
+                       "Ns::BaseAuth::globalInstance()->login START.",
+    "sign_in_shown": "20260101T120009 I 2 Thread QTSignInDialog::CheckServerTimeMismatchThread has been "
+                     "started",
+    "signed_in": "20260101T120009 I .1 (total 16.900s diff 0.000s) PERF: "
+                 "Ns::BaseAuth::globalInstance()->login 3.6708e-05 END.",
+    "home_tab_opened": "20260101T120017 I .22453065 [SingleBrowserHomeTabController] End of Launch. "
+                       "launchPoint=HomeTab",
 }
 # Fusion's UI-ready callbacks and the Assistant panel, in the order Fusion logs them.
 ASSISTANT_SEQUENCE = ["ui_ready", "assistant_ui_ready", "assistant_scheduled", "assistant_created",
@@ -81,6 +93,32 @@ class TestClassifyLine:
 
     def test_ordinary_line(self):
         assert fs.classify_line("20260101T120017 I 22453235 GET 200 https://example/status.json") is None
+
+    @pytest.mark.parametrize("kind,line", [
+        ("bridge_addin_running", "20260101T120014 I  .5096 \t\t\tRunning Add-In Name:fusion_bridge "
+                                 "Path:C:/Users/u/AppData/Roaming/Autodesk/Autodesk Fusion 360/API/AddIns/"
+                                 "fusion_bridge/fusion_bridge.py Internal:0"),
+        ("addins_end", "20260101T120014 I  .5096 (total 2003.843s diff 4.028s) PERF: finishingSetup - "
+                       "Xl::ScriptManager::get().runScriptsOnStartup() 4.02777 END."),
+        ("startup_complete", "20260101T120016 I  .5096 (total 2008.673s diff 0.000s) PERF: "
+                             "StartupCompleteTask 0.676028 END."),
+        ("assistant_created", "20260101T120024 I  .5096 [ADP] PanelCreateAssistant window: %p263618"),
+        ("assistant_ready", "20260101T120029 I   4304 [AA] React app reported panelReady - userPrompt "
+                            "listener is active"),
+        ("home_tab_opened", "20260101T120017 I   .704 [SingleBrowserHomeTabController] End of Launch. "
+                            "launchPoint=HomeTab"),
+    ])
+    def test_windows_lines_are_the_same_events(self, kind, line):
+        assert fs.classify_line(line).kind == kind
+
+
+class TestStateFolders:
+    def test_windows_keeps_them_under_local_appdata(self, monkeypatch):
+        monkeypatch.setenv("LOCALAPPDATA", r"C:\Users\u\AppData\Local")
+        assert fs.autodesk_support("win32") == Path(r"C:\Users\u\AppData\Local") / "Autodesk"
+
+    def test_macos_keeps_them_under_application_support(self):
+        assert fs.autodesk_support("darwin") == Path.home() / "Library" / "Application Support" / "Autodesk"
 
 
 class TestAssistantPanelState:
@@ -120,6 +158,16 @@ class TestLogFollower:
         assert f.read_new_lines() == ["20260101T1 partial line", REAL_LINES["log_closed"]]
         assert f.read_new_lines() == []
 
+    def test_crlf_lines_come_without_their_ending(self, tmp_path):
+        # Fusion's Windows log ends each line CRLF; a CR can also arrive before its LF.
+        log = tmp_path / "AppLogFile.log"
+        log.write_bytes(REAL_LINES["exit_requested"].encode() + b"\r\npartial\r")
+        f = fs.LogFollower(log)
+        assert f.read_new_lines() == [REAL_LINES["exit_requested"]]
+        with open(log, "ab") as fh:
+            fh.write(b"\n")
+        assert f.read_new_lines() == ["partial"]
+
     def test_from_end_skips_history(self, tmp_path):
         log = tmp_path / "AppLogFile.log"
         log.write_text(REAL_LINES["shutdown_cancelled"] + "\n")
@@ -133,6 +181,38 @@ class TestLogFollower:
         log.write_bytes(b"20260101T120006 I .1 OfflineFileCache: update g\x1b[\xff\xfeBeTA\n"
                         + REAL_LINES["log_closed"].encode() + b"\n")
         assert [e.kind for e in fs.LogFollower(log).read_new_events()] == ["log_closed"]
+
+
+class TestSignInLog:
+    def test_its_folder_sits_beside_fusions_support_folder(self, tmp_path):
+        assert fs.pre_sign_in_log_dir(tmp_path / "Autodesk Fusion 360") == tmp_path / "Neutron Platform" / "logs"
+
+    def test_newest_born_after(self, tmp_path):
+        folder = tmp_path / "Neutron Platform" / "logs"
+        folder.mkdir(parents=True)
+        log = folder / "AppLogFile20260101T120000.log"
+        log.write_text("x")
+        assert fs.newest_pre_sign_in_log(tmp_path / "Autodesk Fusion 360") == log
+        assert fs.newest_pre_sign_in_log(tmp_path / "Autodesk Fusion 360", born_after=time.time() + 60) is None
+
+    def test_missing_folder(self, tmp_path):
+        assert fs.newest_pre_sign_in_log(tmp_path / "Autodesk Fusion 360") is None
+
+    def test_the_sign_in_window_needs_no_login_end_line(self):
+        events = fs.scan_log([REAL_LINES["sign_in_started"], REAL_LINES["sign_in_shown"]])
+        assert [e.kind for e in events] == ["sign_in_started", "sign_in_shown"]
+
+
+class TestLastLogWrite:
+    def test_newest_write_before_a_time(self, tmp_path):
+        logs = tmp_path / "USER" / "logs"
+        logs.mkdir(parents=True)
+        for name, mtime in (("AppLogFile1.log", 1000.0), ("AppLogFile2.log", 2000.0), ("AppLogFile3.log", 3000.0)):
+            (logs / name).write_text("x")
+            import os
+            os.utime(logs / name, (mtime, mtime))
+        assert fs.last_log_write_before(2500.0, tmp_path) == 2000.0
+        assert fs.last_log_write_before(500.0, tmp_path) is None
 
 
 class TestNewestLog:
@@ -333,16 +413,21 @@ class TestBridgeUnreachable:
         assert err["pid"] == 56650
         assert "fusion_bridge" in err["remedy"]
 
-    @pytest.mark.parametrize("pids", [[], [56650]])
-    def test_off_macos_it_asks_the_user_to_start_fusion(self, monkeypatch, pids):
-        monkeypatch.setattr(lifecycle, "fusion_pids", lambda: pids)
+    def test_on_windows_no_process_says_launch(self, monkeypatch):
+        monkeypatch.setattr(lifecycle, "fusion_pids", lambda: [])
         monkeypatch.setattr(sys, "platform", "win32")
+        assert "fzd-fusion launch" in bridge.unreachable_error()["remedy"]
+
+    @pytest.mark.parametrize("pids", [[], [56650]])
+    def test_where_launch_does_not_run_it_asks_the_user_to_start_fusion(self, monkeypatch, pids):
+        monkeypatch.setattr(lifecycle, "fusion_pids", lambda: pids)
+        monkeypatch.setattr(sys, "platform", "linux")
         err = bridge.unreachable_error()
-        assert "launch" not in err["remedy"]  # launch runs on macOS only
+        assert "launch" not in err["remedy"]  # launch runs on macOS and Windows
         assert "user" in err["remedy"]
 
     def test_send_command_uses_it(self, monkeypatch):
-        monkeypatch.setattr(bridge, "resolve_endpoint", lambda: None)
+        monkeypatch.setattr(bridge, "resolve", lambda: (None, []))
         monkeypatch.setattr(lifecycle, "fusion_pids", lambda: [])
         assert bridge.ping()["error"] == "fusion_not_running"
 
@@ -354,11 +439,121 @@ class TestLifecycleError:
         assert e.to_dict() == {"status": "error", "error": "uploads_pending", "message": "still uploading",
                                "remedy": "quit without --wait-uploads", "pid": 1, "queue": []}
 
-    def test_non_macos_is_refused(self, monkeypatch):
-        monkeypatch.setattr(lifecycle.sys, "platform", "win32")
+    def test_an_unsupported_platform_is_refused(self, monkeypatch):
+        monkeypatch.setattr(lifecycle.sys, "platform", "linux")
         with pytest.raises(lifecycle.LifecycleError) as exc:
             lifecycle.quit()
         assert exc.value.code == "unsupported_platform"
+        assert "macOS and Windows" in exc.value.message
+
+    def test_a_missing_platform_dependency_is_runtime_outdated(self, monkeypatch):
+        monkeypatch.setattr(lifecycle.sys, "platform", "win32")
+        monkeypatch.setitem(lifecycle._PLATFORMS, "win32", ("windows", ("a_module_that_is_not_installed",)))
+        with pytest.raises(lifecycle.LifecycleError) as exc:
+            lifecycle.launch()
+        assert exc.value.code == "runtime_outdated"
+
+
+class TestActiveSessions:
+    NAMES = {"DESKTOP-THIS", "desktop-this.example.com"}
+
+    @pytest.mark.parametrize("listed", ["DESKTOP-THIS", "desktop-this", " DESKTOP-THIS ", "Desktop-This.Example.com"])
+    def test_this_computer_under_any_case(self, listed):
+        assert lifecycle.same_computer(listed, self.NAMES)
+
+    @pytest.mark.parametrize("listed", ["LAB-PC", "DESKTOP-THI", "desktop-this.local", "desktop-this.example.org",
+                                        "", "  "])
+    def test_another_computer(self, listed):
+        assert not lifecycle.same_computer(listed, self.NAMES)
+
+    def test_a_listed_domain_is_never_cut_away(self):
+        names = {"ws01", "ws01.dept1.example.edu"}
+        assert not lifecycle.same_computer("ws01.dept2.example.edu", names)
+
+    def test_dots_in_a_display_name_are_not_a_domain(self):
+        names = desktop.computer_names_from(display=["J.Smith iMac"], hosts=["j-smith-imac.local"])
+        assert not lifecycle.same_computer("J.Doe-PC", names)
+        assert not lifecycle.same_computer("J", names)
+        assert lifecycle.same_computer("J.Smith iMac", names)
+
+    def test_host_names_count_with_and_without_their_domain(self):
+        names = desktop.computer_names_from(display=["Jo's MacBook Pro"], hosts=["jo-mbp.example.com", "jo-mbp.local"])
+        assert names == {"Jo's MacBook Pro", "jo-mbp.example.com", "jo-mbp", "jo-mbp.local"}
+
+    def test_a_truncated_netbios_name_is_not_this_computers(self, monkeypatch):
+        # NetBIOS keeps 15 characters: -01 and -02 would both be listed as ENGR-LAB-WORKST.
+        monkeypatch.setenv("COMPUTERNAME", "ENGR-LAB-WORKST")
+        monkeypatch.setattr(socket, "gethostname", lambda: "ENGR-LAB-WORKSTATION-01")
+        from fuzzydroid_fusion.core import windows
+        names = windows.computer_names()
+        assert names == {"ENGR-LAB-WORKSTATION-01"}
+        assert not lifecycle.same_computer("ENGR-LAB-WORKST", names)
+
+    def test_a_netbios_name_that_holds_the_whole_host_name_counts(self, monkeypatch):
+        monkeypatch.setenv("COMPUTERNAME", "DESKTOP-THIS")
+        monkeypatch.setattr(socket, "gethostname", lambda: "DESKTOP-THIS")
+        from fuzzydroid_fusion.core import windows
+        assert lifecycle.same_computer("desktop-this", windows.computer_names())
+
+
+class TestStaleSession:
+    """`stale_session_doubt`: a session under this computer's name is answered
+    only if every reading of its last activity is before this Fusion started
+    and no later than the last log an earlier Fusion here wrote."""
+
+    @staticmethod
+    def at(text):
+        return datetime.strptime(text, "%m/%d/%Y %I:%M %p").timestamp()
+
+    def session(self, last):
+        return {"system": "DESKTOP-THIS", "opened": "1/1/2026 1:07 PM", "last_activity": last}
+
+    def test_a_session_left_by_an_earlier_fusion_here(self):
+        log_end = self.at("1/1/2026 5:50 PM") + 7
+        assert lifecycle.stale_session_doubt(self.session("1/1/2026 5:49 PM"), time.time(), log_end) is None
+
+    def test_active_after_the_last_log_here_ended(self):
+        log_end = self.at("1/1/2026 5:50 PM")
+        doubt = lifecycle.stale_session_doubt(self.session("1/1/2026 9:49 PM"), time.time(), log_end)
+        assert "stopped writing its log" in doubt
+
+    def test_active_after_this_fusion_started(self):
+        started = self.at("1/1/2026 5:49 PM") + 30  # within the minute the dialog shows
+        doubt = lifecycle.stale_session_doubt(self.session("1/1/2026 5:49 PM"), started, started)
+        assert "after this Fusion started" in doubt
+
+    def test_no_earlier_log_here(self):
+        doubt = lifecycle.stale_session_doubt(self.session("1/1/2026 5:49 PM"), time.time(), None)
+        assert "no earlier Fusion" in doubt
+
+    @pytest.mark.parametrize("shown", ["", "yesterday", "5:49 PM"])
+    def test_an_unreadable_last_activity(self, shown):
+        doubt = lifecycle.stale_session_doubt(self.session(shown), time.time(), time.time())
+        assert "could not be read" in doubt
+
+    def test_a_date_that_reads_two_ways_must_pass_both(self):
+        # 1/2: January 2 (month first) or February 1 (day first).
+        log_end = self.at("1/2/2026 5:50 PM")
+        doubt = lifecycle.stale_session_doubt(self.session("1/2/2026 5:49 PM"), time.time(), log_end)
+        assert "more than one date" in doubt
+        assert lifecycle.stale_session_doubt(self.session("1/2/2026 5:49 PM"), time.time(),
+                                             self.at("2/1/2026 6:00 PM")) is None
+
+    def test_readings_in_the_future_are_impossible(self):
+        # 1/12 read day first is December 1, still to come on January 13.
+        assert lifecycle.session_minutes("1/12/2026 5:49 PM", now=self.at("1/13/2026 9:00 AM")) == \
+            [self.at("1/12/2026 5:49 PM")]
+
+    def test_24_hour_and_iso_times(self):
+        assert lifecycle.session_minutes("2026-01-01 17:49") == [self.at("1/1/2026 5:49 PM")]
+
+    def test_rows_follow_the_headers(self):
+        from fuzzydroid_fusion.core.desktop import Dialog
+        d = Dialog(kind=lifecycle.SESSIONS_KIND, headers=["System Name", "Open since", "Last activity"],
+                   cells=["A", "1", "2", "B", "3", "4", "C"])  # a half-read last row is dropped
+        assert lifecycle._listed_sessions(d) == [
+            {"system": "A", "opened": "1", "last_activity": "2"},
+            {"system": "B", "opened": "3", "last_activity": "4"}]
 
 
 class TestRunInFusion:
@@ -382,7 +577,7 @@ class TestRunInFusion:
         assert exc.value.code == "bridge_timeout"
 
 
-@pytest.mark.skipif(os.uname().sysname != "Darwin", reason="kqueue process events are BSD-only")
+@pytest.mark.skipif(sys.platform != "darwin", reason="kqueue process events are BSD-only")
 class TestKqueueWatcher:
     def test_process_exit_and_file_write_are_events(self, tmp_path):
         import queue

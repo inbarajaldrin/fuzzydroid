@@ -45,7 +45,7 @@ Minimum required fields:
 | `install_timestamp` | string (ISO-8601) | When setup last ran |
 | `python_version` | string | Python version used to create the venv |
 
-Plugin-specific fields are allowed (e.g., the `fusion` plugin adds `addin_symlink_path`).
+Plugin-specific fields are allowed (e.g., the `fusion` plugin adds `addin_path` and `addin_mode`).
 
 ## 3. Per-plugin venv (required)
 

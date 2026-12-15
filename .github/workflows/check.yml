@@ -35,6 +35,24 @@ jobs:
       # Match the validated Ruff version in Fusion's development lockfile.
       - run: uv run --python 3.11 --extra dev --with ruff==0.15.10 ruff check fuzzydroid_${{ matrix.plugin }}
 
+  # The Fusion suite on Windows, where its Windows-only tests run against Windows itself: the
+  # handoff's folders, files and access lists, Windows PowerShell running the handoff's script,
+  # and the bridge's named pipe and its owner and access list checks. GitHub's Windows runners
+  # run elevated, so the tests that take an administrator run too; only those that need a live
+  # Fusion skip. The checkout keeps each file's bytes as committed, as on the other runners.
+  fusion-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: plugins/fusion/lib/fuzzydroid_fusion
+    steps:
+      - run: git config --global core.autocrlf false
+        working-directory: .
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run --python 3.11 --extra dev python -m pytest -q
+      - run: uv run --python 3.11 --extra dev --with ruff==0.15.10 ruff check fuzzydroid_fusion
+
   # robo-render runs in two parallel jobs: the fast suites here, the browser contract suite (the
   # longest) in robo-render-contract. Both render in headless Chrome on SwiftShader (the CPU WebGL
   # backend), which is what the tests ask for, so the runner needs no GPU.

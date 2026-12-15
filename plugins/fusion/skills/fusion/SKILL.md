@@ -7,34 +7,31 @@ description: Main entry point for Autodesk Fusion 360 work. Route natural-langua
 
 This skill works in Claude Code and Codex. Resolve symlinks on this file; the
 plugin root is three parent directories above this `SKILL.md`. Use that absolute
-root for plugin assets regardless of the working directory, and pass it as
-`CLAUDE_PLUGIN_ROOT` to commands that use that variable. Use the current host's
-equivalent shell, file, web, and user-input tools. Resolve links below from this
-skill directory. Within an internal workflow, resolve its `references/`,
-`scripts/`, and `evals/` from that workflow's directory; explicit
-`skills/<plugin>/...` paths start at the plugin root.
+root for plugin assets regardless of the working directory (`<plugin-root>`
+below), and pass it as `CLAUDE_PLUGIN_ROOT` to commands that use that variable.
+Use the current host's equivalent shell, file, web, and user-input tools.
+Resolve links below from this skill directory. Within an internal workflow,
+resolve its `references/`, `scripts/`, and `evals/` from that workflow's
+directory; explicit `skills/<plugin>/...` paths start at the plugin root.
 
-# Fusion 360 Automation
+# Fusion 360
 
-Drives Autodesk Fusion 360 via a bridge add-in (Unix socket on macOS, TCP
-127.0.0.1:8765-8775 on Windows; endpoint auto-discovered) and a Python
-CLI (`fzd-fusion`) installed in the plugin venv. **You** (the
-agent) own the workflow — the user expresses intent in natural language; you route
-to the right CLI command, invoke it via `Bash`, and interpret the response.
+Work in Fusion through `fzd-fusion`, the plugin's CLI, which runs each command
+inside Fusion through the `fusion_bridge` add-in. Turn the user's request into
+CLI calls, run them with your shell tool, and read the JSON they return.
 
-Users can describe their goal in normal language. For explicit routing, the
-entry point is `/fusion:fusion` in Claude Code or `$fusion:fusion` in Codex.
-All specialist workflows are internal references loaded by this skill.
+`fzd-fusion` below means `~/.local/share/fuzzydroid/fusion/venv/bin/fzd-fusion`
+(Windows: `%LOCALAPPDATA%\fuzzydroid\fusion\venv\Scripts\fzd-fusion.exe`).
 
 ## Route internally and complete the request
 
 Read the relevant workflow below and follow it in the current task. Load only
-the workflows needed for the request.
+the workflows the request needs.
 
 | Goal | Internal workflow |
 |---|---|
-| Install or repair missing setup | [setup](references/workflows/setup.md) |
-| Diagnose connectivity or installation health | [doctor](references/workflows/doctor.md) |
+| Install the plugin, or repair or update its install | [setup](references/workflows/setup.md) |
+| Check the install and the connection to Fusion | [doctor](references/workflows/doctor.md) |
 | Mate parts, derive frames, or verify seating | [assemble/workflow](references/workflows/assemble/workflow.md) |
 | Author or repair drivable joints and mechanism coupling | [rig-joints/workflow](references/workflows/rig-joints/workflow.md) |
 | Export rigged CAD to a ROS description or view a URDF | [cad-to-urdf/workflow](references/workflows/cad-to-urdf/workflow.md) |
@@ -42,161 +39,131 @@ the workflows needed for the request.
 | Build a docked interactive control panel and agent API | [create-palette/workflow](references/workflows/create-palette/workflow.md) |
 | Render Fusion animation frames or videos | [animation/workflow](references/workflows/animation/workflow.md) |
 
-For simple searches, inspection, file opening, and ordinary exports, use the
-CLI routes below. Load specialist instructions before their operations, and
-combine them when the goal spans workflows. For example, "rig this gripper
-and export a URDF" requires joint-authoring guidance followed by CAD-to-URDF
-guidance, with verification between stages. Keep the same source model, units,
-frame convention, and output destination across the workflow.
+For searches, inspection, opening files and ordinary exports, use the CLI
+routes below. Load a specialist workflow before its operations, and chain
+workflows when the goal spans them: "rig this gripper and export a URDF" needs
+rig-joints, then cad-to-urdf, with verification between them. Keep the same
+source model, units, frame convention and output destination throughout.
 
 Do not stop after naming a specialist or ask the user to invoke another skill.
-Ask only for missing project facts or decisions the workflow actually needs.
-Apply the same internal routing to setup and diagnostics. If a requested
-downstream stage needs another plugin, load its skill when available; report
-the missing dependency when it is unavailable rather than inventing its tools.
+Ask only for missing project facts or decisions the workflow needs. If a
+downstream stage needs another plugin, load its skill when available; if it is
+not, tell the user what is missing rather than inventing its tools.
 
-## Prerequisites (verify once per session)
+## Before the first Fusion command of a session
 
-1. `~/.config/fuzzydroid/fusion.toml` exists → plugin is installed. Otherwise
-   load `references/workflows/setup.md` and follow the setup workflow.
-2. Fusion is running with the `fusion_bridge` add-in ready.
-   - On macOS, run:
-     ```bash
-     ~/.local/share/fuzzydroid/fusion/venv/bin/fzd-fusion --json launch
-     ```
-     It starts Fusion if needed, adopts it if it is already running, and returns
-     once the bridge can run commands. See "Starting and stopping Fusion" below.
-   - On Windows, `launch` and `quit` are unavailable. Ask the user to start
-     Fusion and tell you when it has finished starting, then run
-     `fzd-fusion --json ping`.
+1. Check that the plugin is set up: `~/.config/fuzzydroid/fusion.toml` exists
+   (Windows: `%APPDATA%\fuzzydroid\fusion.toml`). If not, follow the
+   [setup](references/workflows/setup.md) workflow.
+2. Run `fzd-fusion --json launch`. It returns once Fusion can take commands.
 
-## Starting and stopping Fusion
+## Start and stop Fusion
 
-On macOS, `fzd-fusion --json launch` and `fzd-fusion --json quit` are the only way to
-start and stop Fusion; on Windows the user starts and quits it. Never start Fusion with
-`open` or a Dock click, never quit it with AppleScript, and never kill it (`kill`,
-`pkill`, Activity Monitor): a signal shows the user a crash dialog and leaves their work
-in Fusion's Recovered Documents list.
+- Start Fusion with `fzd-fusion --json launch`. Stop Fusion with
+  `fzd-fusion --json quit`. Never open, quit or kill Fusion any other way (no
+  `open`, `start`, AppleScript, `kill` or `taskkill`).
+- `quit` returns `model_changed` when closing would lose a design change, and
+  gives each changed document a `save_command` and an `export_command`. For
+  the user's design, ask them: save it to their cloud (its `save_command`),
+  save it as .f3d (its `export_command`, which writes that document to a file
+  of its own), or discard the change (`quit --discard-unsaved`). For a design
+  you made, run its `export_command` unless told otherwise. Then run `quit`
+  again.
+- `launch` returns `sign_in_required` when Fusion waits for an Autodesk
+  sign-in. Ask the user to sign in, then run `launch` again. Never type their
+  credentials.
+- For any other `error`, find its row in
+  [lifecycle](references/lifecycle.md) and do what it says. The same file
+  explains the fields `launch` and `quit` return.
 
-- `launch` starts Fusion in the background, or adopts the one running, and returns once
-  the bridge answers. It closes a Recovered Documents window with **Close**, which keeps
-  every file.
-- `quit` closes every document without saving, then exits Fusion, but refuses with
-  `model_changed` when closing would lose a model change: one made since fzd-fusion last
-  recorded the document, unsaved work it already held when fzd-fusion first saw it, or
-  changes to a document fzd-fusion never recorded (camera moves don't count). Save each as .f3d (`export f3d`) or to the cloud, or
-  rerun with `--discard-unsaved`; for the user's work, the user chooses which. Run
-  `quit` when your Fusion work is done.
-- When either returns an `error`, load `references/lifecycle.md` and act on that code's
-  row. It also explains every field of their results.
+## Rules
 
-## Hard rules (non-negotiable)
-
-1. **Always `--json ping` before assuming the bridge is alive.** Cheap, decisive.
-   Its error says which case you are in, `fusion_not_running` or
-   `bridge_not_loaded` (Fusion is up without the add-in), and its `remedy` says
-   what to do on this platform.
-2. **Never call the Fusion API from a background thread.** The bridge marshals to
-   the main UI thread for you — go through the CLI, not around it.
-3. **Always pass `--json`** when calling the CLI as an agent. The human-readable
-   mode is for terminals.
-4. **Default export path is `./outputs/`** in the current working directory.
-   Never `/tmp/` unless the user explicitly asks.
-5. **Screenshots use the Fusion API** (`activeViewport.saveAsImageFile`) — the
-   bridge is the authoritative path.
-6. **On macOS, start and stop Fusion only with `launch` and `quit`; on Windows
-   the user does.** Never kill it yourself; only `quit` force-stops, and only a
-   Fusion that already shut down cleanly and hung.
-7. **A failure with a typed `error` carries a `remedy`: follow it.** For a
-   failure without one, the diagnostic is `references/workflows/doctor.md`.
-   Don't try to restart anything manually.
+1. Always pass `--json`.
+2. When unsure Fusion is still up, run `fzd-fusion --json ping`. On
+   `fusion_not_running` or `bridge_not_loaded`, run `launch`.
+3. Write exports under `outputs/` in your working folder, never `/tmp/`
+   unless the user asks. `export` writes there when you give no `--path`, and
+   takes a relative `--path` from your working folder.
+4. In code you run with `exec`:
+   - Import `adsk.core`, `adsk.fusion` or `adsk.cam` as needed; they exist only
+     inside Fusion.
+   - Print results to stdout, which `exec` returns in its JSON. Write files
+     only when the task asks for them.
+   - Never start threads. The bridge runs your code on Fusion's main thread,
+     the only thread the Fusion API works on.
+   - Take screenshots with `app.activeViewport.saveAsImageFile(path, w, h)`,
+     never a screen-capture tool.
 
 ## Routing user intent to CLI calls
-
-The CLI binary lives at `~/.local/share/fuzzydroid/fusion/venv/bin/fzd-fusion`.
-Common intent → command mappings:
 
 | User says | You run |
 |---|---|
 | "is Fusion alive / connected?" | `fzd-fusion --json ping` |
-| "open / start Fusion" | `fzd-fusion --json launch` (macOS; on Windows the user starts it) |
-| "close / quit Fusion", or your Fusion work is done | `fzd-fusion --json quit` (macOS; closes documents without saving; refuses with `model_changed` if that would lose a model change) |
+| "open / start Fusion" | `fzd-fusion --json launch` |
+| "close / quit Fusion" | `fzd-fusion --json quit` |
 | "list my projects" | `fzd-fusion --json project list` |
 | "find the SCARA arm" | `fzd-fusion --json project find --term "scara"` |
-| "open the SCARA arm" | First `project find`, present candidates if ambiguous, then `project open --project ... --file ...` |
+| "open the SCARA arm" | `project find` first; if it matches more than one file, ask the user which; then `project open --project ... --file ...` |
 | "what's in this design?" | `fzd-fusion --json design info` |
 | "list the bodies / components / timeline" | `fzd-fusion --json design {bodies\|components\|timeline}` |
-| "what's the bounding box?" | `fzd-fusion --json design bbox` (reports cm) |
-| "export as STEP / STL / F3D" | `fzd-fusion --json export {step\|stl\|f3d} --path ./outputs/<name>.<ext>` |
-| "export as URDF" | `fzd-fusion --json export urdf --path ./outputs/<name>_urdf` (design prerequisites + the full workflow: `references/workflows/cad-to-urdf/workflow.md`) |
-| "convert to USD" | Two steps — export STL, then `python3 plugins/fusion/scripts/export_usd.py <stl> <usd>` |
-| "import an STL / OBJ mesh" | Write `/tmp/fusion_import_mesh.json` (units + meshes[file,name,xyz_m,rpy]), then exec `scripts/import_mesh.py`. Imports + places meshes with correct units; manipulate like any body. Use for RIGID parts. |
-| "import a URDF / robot into Fusion" | Write `/tmp/fusion_import_urdf.json` (urdf path), then exec `scripts/import_urdf.py`. For ARTICULATED inputs (real joint tree). Mesh-only bags of parts → use import_mesh instead. |
-| "screenshot the viewport" | `exec` with `app.activeViewport.saveAsImageFile(path, 1920, 1080)` |
+| "what's the bounding box?" | `fzd-fusion --json design bbox` (in cm) |
+| "export as STEP / STL / F3D" | `fzd-fusion --json export {step\|stl\|f3d}`, which writes the active document to `outputs/<document>.<ext>`, `<document>` being its name as a file name ([cli-commands](references/cli-commands.md)); add `--document-id` for another open document |
+| "export as URDF" | Follow the [cad-to-urdf](references/workflows/cad-to-urdf/workflow.md) workflow; it runs `fzd-fusion --json export urdf` |
+| "save it / save to my cloud" | `fzd-fusion --json save`; for a design never saved, ask where and add `--project`, `--folder` and `--name` ([lifecycle](references/lifecycle.md)) |
+| "convert to USD" | Export STL, then `python3 <plugin-root>/scripts/export_usd.py <stl> <usd>` |
+| "import an STL / OBJ mesh" | For rigid parts: write `/tmp/fusion_import_mesh.json` (units, meshes[file, name, xyz_m, rpy]), then `exec` `<plugin-root>/scripts/import_mesh.py`. The meshes land with correct units, as ordinary bodies. |
+| "import a URDF / robot into Fusion" | For articulated inputs with a real joint tree: write `/tmp/fusion_import_urdf.json` (urdf path), then `exec` `<plugin-root>/scripts/import_urdf.py`. For a set of rigid meshes, use `import_mesh.py`. |
+| "screenshot the viewport" | The snippet under "Capture a viewport screenshot" |
 | "run this Python in Fusion" | `printf '<code>' \| fzd-fusion --json exec -` |
 
-Full command reference: `references/cli-commands.md`.
+Every command and flag: [cli-commands](references/cli-commands.md).
 
 ## High-leverage workflows
 
 ### View a URDF in the browser
 
-When the user has a ROS-style URDF package (any directory with `urdf/` and
+When the user has a ROS-style URDF package (a directory with `urdf/` and
 `meshes/`) and wants to see it:
 
 ```bash
-python3 plugins/fusion/viewer/urdf/serve_urdf.py <pkg_dir> --port 8090
-# Add --host 0.0.0.0 to expose on Tailscale / LAN
+python3 <plugin-root>/viewer/urdf/serve_urdf.py <pkg_dir> --port 8090
 ```
 
-Auto-detects URDFs, generates an interactive viewer with joint sliders. Details:
-`references/workflows/cad-to-urdf/workflow.md` `references/urdf-viewer.md`.
+It finds the URDFs and serves an interactive viewer with joint sliders. Flags
+and options: [urdf-viewer](references/workflows/cad-to-urdf/references/urdf-viewer.md).
 
-### Assemble parts clean-room (feature-derived mates)
+### Jog a rigged design's joints
 
-When the user wants to assemble/mate parts (gripper on robot, adapter on flange),
-verify a seat/clocking, or rebuild a suspect assembly: use `references/workflows/assemble/workflow.md` —
-frames from B-Rep features + datasheet, placement by derived matrices in a fresh
-live-linked doc, proof by boolean-overlap + signed point checks.
-
-### Jog a rigged design's joints (palette inside Fusion + agent API)
-
-When the user wants to move joints, enter an IK target, or open/close a gripper
-on the ACTIVE rigged design (not an exported URDF):
+When the user wants to move joints, enter an IK target, or open or close a
+gripper on the active rigged design (not an exported URDF):
 
 ```bash
-python3 plugins/fusion/jog/serve_jog.py   # serves :8093 AND docks a palette in Fusion
+python3 <plugin-root>/jog/serve_jog.py   # serves :8093 and docks a palette in Fusion
 ```
 
-Robot-specific UI comes from `jog/profiles/*.json` (UR5e + RG2 bundled; assembly
-docs match multiple profiles → merged sections). Agents drive the same server via
-JSON endpoints. Details: `references/robot-jog.md`.
-
-### Export a Fusion design to a complete ROS 2 URDF package
-
-`fzd-fusion export urdf` wraps `scripts/export_urdf.py`. **Requires the
-Fusion design to follow the script's conventions** — a `base_link` component,
-clean component identifiers, Fusion joints. Full prerequisites and the underlying
-formulas: `references/workflows/cad-to-urdf/workflow.md` (`references/workflows/cad-to-urdf/references/exporter-recipe.md`).
+Robot-specific controls come from `jog/profiles/*.json` (UR5e and RG2 are
+bundled; an assembly matching several profiles gets each one's section). You
+drive the same server through its JSON endpoints: [robot-jog](references/robot-jog.md).
 
 ### Generate parametric CAD from a description
 
 When the user says "design a 60×60×50 mm container with a 5 mm dome cap" or
-similar, follow the recipe in `references/cad-generation.md`. Summary:
+similar, follow [cad-generation](references/cad-generation.md). In short:
 
 1. Write a parametric script to `/tmp/f360_design.py` with a `CONFIG` dict for
    every tunable dimension.
-2. Execute via `printf 'exec(open("/tmp/f360_design.py").read())' | fzd-fusion --json exec -`.
-3. Capture a viewport screenshot and present it.
-4. Iterate by editing CONFIG values; re-run.
+2. Run it: `printf 'exec(open("/tmp/f360_design.py").read())' | fzd-fusion --json exec -`.
+3. Capture a viewport screenshot and show it to the user.
+4. Iterate by editing `CONFIG` values and running it again.
 
 ### Rig a flattened STEP file into a URDF
 
-When upstream CAD ships as a single STEP with no assembly tree (hundreds of
-`Body1`, `Body2`, ... bodies in one component — AgileX Bunker Mini is the canonical
-case), `export_urdf.py` doesn't apply directly. Follow the multi-step recipe in
-`references/workflows/cad-to-urdf/workflow.md` (`references/workflows/cad-to-urdf/references/export-flavors.md`, Flavour B): import STEP → cluster
-bodies by spatial signature → export per-link STLs → merge with `trimesh` → hand-write the URDF.
+When the CAD arrives as one STEP with no assembly tree (hundreds of `Body1`,
+`Body2`, ... in one component, as with the AgileX Bunker Mini), `export urdf`
+does not apply. Follow Flavour B in
+[export-flavors](references/workflows/cad-to-urdf/references/export-flavors.md):
+import the STEP, cluster bodies by spatial signature, export per-link STLs,
+merge them with `trimesh`, and write the URDF by hand.
 
 ### Capture a viewport screenshot
 
@@ -208,11 +175,12 @@ print("ok")' \
   | fzd-fusion --json exec -
 ```
 
-Then `Read /tmp/fusion_viewport.png`.
+Then read `/tmp/fusion_viewport.png`. If `launch` reported `design_active:
+false`, activate a design first (see [lifecycle](references/lifecycle.md)).
 
 ## Unit conventions
 
-The single most common source of "the export is 100× wrong" bugs:
+Mixed units are the most common cause of an export that is 100× wrong:
 
 | Source | Unit | Convert to URDF metres by |
 |---|---|---|
@@ -222,52 +190,48 @@ The single most common source of "the export is 100× wrong" bugs:
 | **STL files exported by `exportManager`** | **mm** | × `0.001` |
 | **STEP files from external suppliers** | mm (by convention) | × `0.001` |
 
-Pick metres at every boundary and convert immediately. Do not let cm/mm/m mix
-inside any computation.
+Convert to metres at every boundary, and never mix cm, mm and m inside one
+computation.
 
 ## Bundled assets
 
 | Asset | Location | Used by |
 |---|---|---|
 | CLI source | `lib/fuzzydroid_fusion/fuzzydroid_fusion/cli.py` | Every command |
-| Bridge add-in | `addin/fusion_bridge/` | Runs inside Fusion |
-| Scripts | `scripts/` (export_urdf, export_usd, import_mesh, import_urdf, search_all_projects, etc.) | Run via `exec` |
-| URDF viewer | `viewer/urdf/serve_urdf.py` + `viewer/urdf/viewer/` | Browser-side rendering |
-| References | `skills/fusion/references/` | What you're reading now |
+| Bridge add-in | `addin/fusion_bridge/` | Runs inside Fusion; setup installs it |
+| Scripts | `scripts/` (export_urdf, export_usd, import_mesh, import_urdf, search_all_projects, and more) | Run with `exec` |
+| URDF viewer | `viewer/urdf/serve_urdf.py` and `viewer/urdf/viewer/` | Browser-side rendering |
+| References | `skills/fusion/references/` | Loaded on demand |
 
 ## When things break
 
-1. **Bridge unreachable** — follow the `remedy` of `fusion_not_running` or `bridge_not_loaded`;
-   if the bridge still does not answer, `references/workflows/doctor.md` tells you exactly which
-   check failed. **`ping` answers but `exec` hangs**: a dialog blocks Fusion's main thread;
-   on macOS `launch` names it, on Windows ask the user what Fusion shows.
-2. **`doctor` says "addin symlink missing"** — Fusion was reinstalled. Re-run `references/workflows/setup.md`.
-3. **`doctor` says "pyproject drift"** — dependencies changed since setup. Re-run `references/workflows/setup.md`.
-4. **`doctor` says "editable install: venv bound to … but plugin_root expects …"** — the venv's editable install is pointing at an old cache directory (typically after `claude plugin marketplace remove + add` swapped the source). Re-run `references/workflows/setup.md` to rebind the venv to the current `${CLAUDE_PLUGIN_ROOT}`.
-5. **CLI says "fusion plugin is not set up"** — `references/workflows/setup.md` was never run, or `fusion.toml` was deleted.
-6. **`exec_python` returns a traceback** — read it, fix the script, re-execute. Common Fusion errors: shell compute failure (use cut-extrude fallback), feature validation (reorder operations), profile not found (sketch isn't closed).
-7. **Anything else** — `https://github.com/inbarajaldrin/fuzzydroid/issues`.
+1. A command returns an `error` code: follow its `remedy`, or its row in
+   [lifecycle](references/lifecycle.md).
+2. A command fails without an `error` code, or Fusion is fine but the plugin
+   is not: run the [doctor](references/workflows/doctor.md) workflow and act on
+   its failing rows.
+3. `exec` output starts with `ERROR:` and a traceback: fix the script and run
+   it again. Common Fusion causes: a shell that fails to compute (fall back to
+   a cut-extrude), a feature that fails validation (reorder the operations), a
+   profile not found (the sketch is not closed).
+4. Anything else: report it at `https://github.com/inbarajaldrin/fuzzydroid/issues`.
 
 ## References (load on demand)
 
-- `references/cad-to-urdf.md`, `references/urdf-viewer.md` — thin pointer stubs; the
-  full CAD→URDF workflow (exporter recipe, export flavours, package split, coupling
-  measurement, verification) and the browser viewer reference live in
-  `references/workflows/cad-to-urdf/workflow.md`.
-- `references/cli-commands.md` — Every CLI subcommand with example invocations.
-- `references/lifecycle.md` — How `launch` and `quit` work, their result fields, and the action for each `error` they return.
-- `references/bridge-protocol.md` — bridge wire format (Unix socket or TCP) and every bridge command.
-  Only needed when debugging at the protocol layer.
-- `references/cad-generation.md` — Recipe for natural-language → parametric
-  Python → Fusion design generation. Includes the geometry-technique selection
-  table and shell-fallback pattern.
+- `references/cli-commands.md`: every CLI command with examples.
+- `references/lifecycle.md`: what `launch`, `save` and `quit` do, their
+  result fields, and what to do for each `error` code.
+- `references/bridge-protocol.md`: the bridge's wire format and commands,
+  and which copy of the add-in serves. Read it only to debug below the CLI.
+- `references/cad-generation.md`: natural language to parametric Python to a
+  Fusion design, with the geometry-technique table and the shell fallback.
 
 ## Continue into simulation
 
-Cross-plugin (the USD / Isaac Sim half of the pipeline):
+The USD and Isaac Sim half of the pipeline lives in the isaacsim plugin:
 
-- `/isaacsim:isaacsim (urdf-to-usd workflow)` — import a URDF into Isaac Sim as a driven PhysX articulation.
-- `/isaacsim:isaacsim (animation workflow)` — author USD scene assembly-sequence animation (distinct from
-  `references/workflows/animation/workflow.md`, which ray-traces frames inside Fusion).
-- `/isaacsim:isaacsim (add-physics workflow)` — author Isaac Sim collision approximations for CAD parts.
-- `/isaacsim:isaacsim (create-extension workflow)` — build an Isaac Sim tool/extension package.
+- `/isaacsim:isaacsim (urdf-to-usd workflow)`: import a URDF into Isaac Sim as a driven PhysX articulation.
+- `/isaacsim:isaacsim (animation workflow)`: author USD assembly-sequence animation (unlike
+  the [animation](references/workflows/animation/workflow.md) workflow here, which ray-traces frames inside Fusion).
+- `/isaacsim:isaacsim (add-physics workflow)`: author Isaac Sim collision approximations for CAD parts.
+- `/isaacsim:isaacsim (create-extension workflow)`: build an Isaac Sim tool or extension package.

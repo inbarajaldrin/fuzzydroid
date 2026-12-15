@@ -3,7 +3,7 @@
 	"type":	"addin",
 	"author":	"",
 	"description":	{
-		"":	"TCP bridge for MCP automation — exposes Fusion 360 API on localhost:8765"
+		"":	"Bridge for fzd-fusion: serves the Fusion API to this computer only (a Unix socket on macOS, a named pipe on Windows)"
 	},
 	"version":	"1.0.0",
 	"runOnStartup":	true,

@@ -14,17 +14,30 @@ never break another's.
 
 ```
 fuzzydroid_fusion/
-├── _common.py       # vendored fleet plumbing (master: tools/common/_common.py)
-├── _symlink.py      # cross-platform dir symlink/junction (add-in install)
-├── _logbook.py      # prefixed logger for setup/doctor output
-├── cli.py           # fzd-fusion CLI (click)
-├── setup.py         # ../../skills/fusion/references/workflows/setup.md orchestrator
-├── doctor.py        # ../../skills/fusion/references/workflows/doctor.md health checks
+├── _common.py             # vendored fleet plumbing (master: tools/common/_common.py)
+├── _symlink.py            # cross-platform dir symlink/junction (dev-link install)
+├── _logbook.py            # prefixed logger for setup/doctor output
+├── cli.py                 # fzd-fusion CLI (click)
+├── setup.py               # ../../skills/fusion/references/workflows/setup.md orchestrator
+├── doctor.py              # ../../skills/fusion/references/workflows/doctor.md health checks
 ├── core/
-│   ├── bridge.py    # endpoint discovery + JSON protocol client (UDS/TCP)
-│   └── session.py   # CLI session state (undo/redo, history)
+│   ├── addin_install.py   # the add-in in Fusion's AddIns folder: copy or dev link, swapped in whole; its fingerprint
+│   ├── addins.py          # Fusion's add-in list, and which copy of the add-in serves
+│   ├── bridge.py          # endpoint discovery + JSON protocol client (Unix socket / named pipe)
+│   ├── names.py           # file and ROS names from a document's name
+│   ├── lifecycle.py       # `launch` and `quit`
+│   ├── desktop.py         # the platform interface lifecycle drives
+│   ├── macos.py           # its macOS implementation (PyObjC)
+│   ├── windows.py         # its Windows implementation (UI Automation)
+│   ├── fusion_state.py    # Fusion's logs, recovery list and upload queue, read
+│   ├── handoff.py         # Windows: `launch` and `quit` handed off to the signed-in user's desktop session
+│   ├── handoff_child.ps1  # its half run in that session, as the user: finds their own install
+│   ├── handoff_child.py   # and runs the command with it
+│   ├── winfs.py           # Windows: the handoff's folders and files, made, read and deleted safely
+│   ├── winpipe.py         # Windows: the bridge's named pipe (the same file as the add-in's lib/winpipe.py)
+│   └── session.py         # CLI session state (undo/redo, history)
 └── utils/
-    └── repl_skin.py # REPL terminal skin
+    └── repl_skin.py       # REPL terminal skin
 ```
 
 `_common.py` is a byte-identical vendored copy of `tools/common/_common.py` at

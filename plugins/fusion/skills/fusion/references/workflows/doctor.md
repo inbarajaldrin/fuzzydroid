@@ -1,45 +1,33 @@
-# fusion doctor
+# Check the Fusion plugin's health
 
-Diagnose the state of the fusion plugin install.
-
-## What this checks
-
-| Check | Pass condition |
-|---|---|
-| state file | `~/.config/fuzzydroid/fusion.toml` exists and parses as valid TOML |
-| venv | Python binary at the state file's `venv_path` exists |
-| addin symlink | Path at the state file's `addin_symlink_path` is a live symlink |
-| pyproject.toml | Current hash matches the state file's `pyproject_hash` |
-| bridge | a live endpoint answers a verified ping in under 2 seconds (Unix socket on macOS, TCP 8765-8775 on Windows) |
-
-## Execute
-
-Run this via the Bash tool:
+Run doctor after setup, when a command fails without an `error` code, and
+when Fusion runs but the plugin does not answer.
 
 ```bash
-CLAUDE_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT}" \
+CLAUDE_PLUGIN_ROOT="<plugin-root>" \
   uv run --python 3.11 \
-    --with-editable "${CLAUDE_PLUGIN_ROOT}/lib/fuzzydroid_fusion" \
+    --with-editable "<plugin-root>/lib/fuzzydroid_fusion" \
     python -m fuzzydroid_fusion.doctor
 ```
 
-Exit code `0` if all checks pass, `1` otherwise. The command always finishes in a few
-seconds even when the bridge is unreachable - endpoint probes have a 2-second timeout.
+It prints a table, one row per check, and exits 0 when every row passes, 1
+otherwise. It finishes in a few seconds, even when Fusion is down.
 
-## Reading the output
+## Act on each failing row
 
-Read the printed markdown table carefully and act on any failing row:
+Work down the table; a fix for an early row often fixes later ones.
 
-- **state file missing** -> run `setup.md`.
-- **state file corrupt / invalid TOML** -> delete `~/.config/fuzzydroid/fusion.toml` and
-  run `setup.md`.
-- **venv missing / python not found** -> run `setup.md`.
-- **addin symlink missing** -> run `setup.md`. If it was working before, Fusion 360
-  may have been reinstalled.
-- **pyproject.toml drift** -> dependencies changed since last setup; run `setup.md`
-  again to refresh the editable install.
-- **bridge not reachable** -> on macOS, run `fzd-fusion --json launch`. It starts Fusion
-  if it is not running and reports a typed error if the `fusion_bridge` add-in is not
-  loaded (`addin_not_loaded`: Shift+S -> Add-Ins tab -> Run `fusion_bridge`, tick Run on
-  Startup) or a dialog blocks it (`blocked_by_dialog`). On Windows, ask the user to
-  start Fusion and, if `fusion_bridge` is not running, to start it the same way.
+| Row | Fails when | Do |
+|---|---|---|
+| state file | `fusion.toml` is missing or corrupt. | Run the [setup](setup.md) workflow. |
+| venv | The plugin's Python environment is gone. | Run setup. |
+| add-in | `fusion_bridge` in Fusion's add-ins folder is missing, is not in the mode `fusion.toml` records, or is a copy whose files changed since setup. | Run setup; it keeps a changed copy in `addin-backups`. If the detail names a dev link whose checkout is gone, run setup with `--copy`. |
+| pyproject.toml | The plugin's dependencies changed since setup. | Run setup. |
+| editable install | The environment runs the CLI from another copy of the plugin. | Run setup. |
+| add-in list | Fusion's add-in list names copies of the add-in outside the installed one. They stay idle, so nothing is broken. | To remove them, run setup while Fusion is closed. If the detail says `unreadable`, tell the user which file. |
+| bridge | No Fusion answers. | Run `fzd-fusion --json launch` and act on its result. |
+| bridge | The detail starts with an `error` code, such as `bridge_restart_required`. | Do what that code's row in [lifecycle](../lifecycle.md) says. |
+
+The add-in row reads `development mode` while the add-in is a dev link to a
+checkout. Unless you are editing the add-in itself, run setup with `--copy`
+while Fusion is closed.

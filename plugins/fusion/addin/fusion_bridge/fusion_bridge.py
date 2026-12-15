@@ -1,9 +1,9 @@
-# fusion_bridge — TCP bridge add-in for Autodesk Fusion 360
+# fusion_bridge — bridge add-in for Autodesk Fusion 360
 #
 # This file follows the Autodesk Fusion 360 Add-In Sample scaffolding pattern
 # (run/stop entry points, commands module, lib/fusionAddInUtils).
 # Original scaffolding: Copyright 2022 Autodesk, Inc. — Autodesk Sample License
-# TCP server logic and modifications: fuzzydroid contributors — Apache-2.0
+# Bridge server logic and modifications: fuzzydroid contributors — Apache-2.0
 # See NOTICES.md at the repository root.
 
 from . import commands
