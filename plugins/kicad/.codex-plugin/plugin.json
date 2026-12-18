@@ -1,6 +1,10 @@
 {
   "name": "kicad",
   "description": "Control the running KiCad PCB Editor\u2014inspect and edit boards, load footprints and 3D models, and export designs.",
+  "version": "0.3.0",
+  "dependencies": [
+    "fuzzydroid"
+  ],
   "author": {
     "name": "Aldrin Inbaraj"
   },

@@ -30,6 +30,7 @@ In Codex:
 
 ```bash
 codex plugin marketplace add https://github.com/inbarajaldrin/fuzzydroid
+codex plugin add fuzzydroid@fuzzydroid
 codex plugin add robo-docs@fuzzydroid
 ```
 
@@ -38,8 +39,9 @@ Start a new session and use `$robo-docs:lerobot`, `$robo-docs:mujoco`, or
 
 ## Requirements
 
-Claude Code or Codex with web access. The skills use the host's web-fetch or shell
-tools to pull live documentation — no Python deps, no API keys, no system packages.
+- Claude Code or Codex with web access. The skills use the host's web-fetch or
+  shell tools to pull live documentation, with no Python packages or API keys.
+- Node.js 22 or newer, for update notices and updates.
 
 ## Why live-fetched?
 

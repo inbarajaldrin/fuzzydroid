@@ -1,0 +1,22 @@
+{
+  "name": "fuzzydroid",
+  "description": "Keep fuzzydroid plugins and their local runtimes up to date, with release notes and update notices.",
+  "version": "0.3.0",
+  "author": {
+    "name": "Aldrin Inbaraj"
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/inbarajaldrin/fuzzydroid",
+  "repository": "https://github.com/inbarajaldrin/fuzzydroid",
+  "keywords": [
+    "updates",
+    "release-notes"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "fuzzydroid",
+    "shortDescription": "Keep fuzzydroid plugins and their local runtimes up to date, with release notes and update notices.",
+    "developerName": "Aldrin Inbaraj",
+    "category": "Developer Tools"
+  }
+}

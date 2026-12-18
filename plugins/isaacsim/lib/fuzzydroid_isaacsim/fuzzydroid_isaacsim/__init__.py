@@ -8,5 +8,7 @@ and verifies.
 """
 
 PLUGIN_NAME = "isaacsim"
-PLUGIN_VERSION = "0.2.0"
+__version__ = "0.3.0"
+# The version setup records in the state file (plugin_version).
+PLUGIN_VERSION = __version__
 PYTHON_VERSION = "3.11"

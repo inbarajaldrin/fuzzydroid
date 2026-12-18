@@ -2,6 +2,10 @@
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "robo-render",
   "description": "Render URDFs and CAD to inspect robot assets—joints, limits, frames, units—and let agents explain an issue in 2D or 3D instead of words.",
+  "version": "0.3.0",
+  "dependencies": [
+    "fuzzydroid"
+  ],
   "author": {
     "name": "Aldrin Inbaraj"
   },

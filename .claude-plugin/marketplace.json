@@ -9,6 +9,20 @@
   },
   "plugins": [
     {
+      "name": "fuzzydroid",
+      "source": "./plugins/fuzzydroid",
+      "description": "Keep fuzzydroid plugins and their local runtimes up to date, with release notes and update notices. Every fuzzydroid plugin depends on it.",
+      "author": {
+        "name": "Aldrin Inbaraj"
+      },
+      "category": "development",
+      "homepage": "https://github.com/inbarajaldrin/fuzzydroid",
+      "tags": [
+        "updates",
+        "release-notes"
+      ]
+    },
+    {
       "name": "fusion",
       "source": "./plugins/fusion",
       "description": "Control Autodesk Fusion 360\u2014search projects, open files, export STEP/STL/URDF, and run Python scripts inside Fusion.",

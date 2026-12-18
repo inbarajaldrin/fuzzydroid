@@ -5,6 +5,18 @@
   },
   "plugins": [
     {
+      "name": "fuzzydroid",
+      "source": {
+        "source": "local",
+        "path": "./plugins/fuzzydroid"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_USE"
+      },
+      "category": "Developer Tools"
+    },
+    {
       "name": "fusion",
       "source": {
         "source": "local",

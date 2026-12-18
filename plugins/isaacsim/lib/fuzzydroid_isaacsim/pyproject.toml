@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "fuzzydroid-isaacsim"
-version = "0.2.0"
+version = "0.3.0"
 description = "fuzzydroid isaacsim plugin: detect / setup / doctor for NVIDIA Isaac Sim installs and the omni.kit.mcp bridge"
 readme = "README.md"
 requires-python = ">=3.11"

@@ -19,6 +19,7 @@ In Codex CLI:
 
 ```bash
 codex plugin marketplace add https://github.com/inbarajaldrin/fuzzydroid
+codex plugin add fuzzydroid@fuzzydroid
 codex plugin add fusion@fuzzydroid
 ```
 
@@ -33,6 +34,7 @@ skill by name: `/fusion:fusion` in Claude Code, `$fusion:fusion` in Codex.
   - macOS: `curl -LsSf https://astral.sh/uv/install.sh | sh`
   - Windows: `winget install --id=astral-sh.uv -e`
 - Autodesk Fusion 360.
+- Node.js 22 or newer, for update notices and updates.
 - On macOS, give your terminal or agent app the Accessibility permission
   (System Settings › Privacy & Security › Accessibility), so Fusion's dialogs
   can be answered.

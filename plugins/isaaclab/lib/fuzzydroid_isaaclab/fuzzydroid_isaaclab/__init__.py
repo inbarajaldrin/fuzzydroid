@@ -9,7 +9,9 @@ GLIBC tunable must never leak into Lab standalone runs.
 """
 
 PLUGIN_NAME = "isaaclab"
-PLUGIN_VERSION = "0.1.0"
+__version__ = "0.3.0"
+# The version setup records in the state file (plugin_version).
+PLUGIN_VERSION = __version__
 PYTHON_VERSION = "3.11"
 
 # IsaacLabExtensionTemplate has no release tags (only `main`), so new-project

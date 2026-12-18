@@ -37,6 +37,7 @@ In Codex:
 
 ```bash
 codex plugin marketplace add https://github.com/inbarajaldrin/fuzzydroid
+codex plugin add fuzzydroid@fuzzydroid
 codex plugin add robo-render@fuzzydroid
 ```
 
@@ -57,8 +58,9 @@ Codex; both hosts use the same skill and scripts.
   clips `ffmpeg` built with libx264.
 - For a measured explainer: `matplotlib`; for exact geometry, an Open CASCADE binding
   (`cadquery-ocp` or `pythonocc-core`); for its clips, `ffmpeg`.
+- Node.js 22 or newer, for update notices and updates.
 
-No Node or npm is needed: three.js and urdf-loader ship pre-bundled.
+The viewer needs no npm packages: three.js and urdf-loader ship pre-bundled.
 
 ## Author
 

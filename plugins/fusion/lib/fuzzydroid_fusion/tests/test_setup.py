@@ -167,6 +167,20 @@ class TestRaisePaths:
         assert result.ok is False and "Quit Fusion" in result.message
         assert any("Remedy: Quit Fusion" in str(c) for c in log.info.call_args_list)
         assert _common.load_state("fusion") == before
+        assert result.fusion_running is False  # no Fusion runs: something else holds the files
+
+    def test_an_install_error_while_fusion_runs_says_fusion_is_running(self, tmp_path, monkeypatch):
+        plugin_root, *_ = _make_happy_env(tmp_path, monkeypatch)
+        monkeypatch.setattr("fuzzydroid_fusion.core.lifecycle.fusion_pids", lambda: [4242])
+        monkeypatch.setattr("fuzzydroid_fusion.core.bridge.ping", lambda: {"status": "error"})
+
+        def held(*a, **k):
+            raise addin_install.AddinInstallError("The installed add-in could not be replaced.",
+                                                  addin_install.QUIT_FUSION_REMEDY)
+
+        monkeypatch.setattr(addin_install, "install_copy", held)
+        result = fd_fusion_setup.run_setup(plugin_root=plugin_root, log=MagicMock())
+        assert result.ok is False and result.fusion_running is True
 
 
 class TestFusionAddinsDir:
@@ -220,6 +234,16 @@ class TestMain:
             lambda **kw: fd_fusion_setup.SetupResult(ok=True, message="ok"),
         )
         assert fd_fusion_setup.main([]) == 0
+
+        monkeypatch.setattr(
+            fd_fusion_setup, "run_setup",
+            lambda **kw: fd_fusion_setup.SetupResult(ok=False, message="quit", fusion_running=True),
+        )
+        assert fd_fusion_setup.main([]) == fd_fusion_setup.FUSION_RUNNING_EXIT == 3
+
+    def test_the_recorded_version_is_the_package_version(self):
+        from fuzzydroid_fusion import __version__
+        assert fd_fusion_setup.PLUGIN_VERSION == __version__
 
 
 # ---------- Fusion's add-in list ----------
@@ -487,7 +511,8 @@ class TestUpgradeFromALinkedInstall:
         state = machine.state()
         assert (state["addin_path"], state["addin_mode"]) == (str(machine.installed), "copy")
         assert state["addin_digest"] == addin_install.digest(machine.installed)
-        assert "addin_symlink_path" not in state and state["plugin_version"] == "0.2.0"
+        assert "addin_symlink_path" not in state
+        assert state["plugin_version"] == fd_fusion_setup.PLUGIN_VERSION
         assert addins.installed_folder(state) == str(machine.installed)
         assert (machine.addin(old) / "fusion_bridge.py").read_text() == "# 0.1.0\n"  # never touched
         assert not machine.backups.exists()  # a link is removed; nothing it led to is kept
@@ -589,12 +614,16 @@ class TestDevLink:
         assert "1.2.0" in (machine.installed / "fusion_bridge.py").read_text()
 
     @pytest.mark.parametrize("change", ["copy", "another checkout"])
-    def test_leaving_a_dev_link_while_fusion_runs_is_refused_and_changes_nothing(self, machine, change):
+    def test_leaving_a_dev_link_while_fusion_runs_is_refused_and_changes_nothing(self, machine, change,
+                                                                                 monkeypatch):
         checkout = machine.plugin("checkout/plugins/fusion")
         machine.setup(checkout, mode="dev-link")
         machine.fusion_starts()
         before = (machine.list.read_bytes(), machine.state())
         machine.running = [4242]
+        venv_changes = []
+        monkeypatch.setattr("fuzzydroid_fusion._common.install_editable",
+                            lambda *a, **k: venv_changes.append(a))
 
         if change == "copy":
             result = machine.setup(machine.plugin("cache/fusion/1.1.0"), mode="copy")
@@ -602,6 +631,7 @@ class TestDevLink:
             result = machine.setup(machine.plugin("worktree/plugins/fusion"), mode="dev-link")
 
         assert not result.ok and "Quit Fusion" in result.message and "4242" in result.message
+        assert result.fusion_running and venv_changes == []  # refused before the venv changed
         assert (machine.list.read_bytes(), machine.state()) == before
         assert os.path.realpath(machine.installed) == os.path.realpath(machine.addin(checkout))
 

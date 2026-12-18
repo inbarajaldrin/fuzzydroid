@@ -12,6 +12,9 @@ The one exception is a **collection** plugin, listed in `COLLECTIONS` in
 `tools/check_plugins.py`: it exposes several peer skills, each opening one
 source, and no umbrella skill. `robo-docs` is the only collection
 (`/robo-docs:lerobot`, `/robo-docs:mujoco`, `/robo-docs:nvidia`).
+The core plugin, `fuzzydroid`, exposes `skills/update/SKILL.md` instead of a
+skill named after itself, so its command reads `/fuzzydroid:update`
+(`MAIN_SKILLS` in `tools/check_plugins.py`).
 Do not add a plugin-root `commands/` directory: Claude would expose those as
 additional entry points.
 
@@ -103,11 +106,44 @@ a. Preserve the upstream copyright header in the derived file.
 b. Add an entry to `NOTICES.md`.
 c. Verify the upstream's license is compatible with Apache-2.0 (MIT, BSD, Apache-2.0, and Autodesk Sample License are compatible; GPL/AGPL are not).
 
-## 7. Updates through the host (required)
+## 7. Versions and updates (required)
 
-No plugin ships a custom update workflow. The host's plugin manager pulls new files from the marketplace repo, and the combination of editable-install venv + symlinked on-disk artifacts means most updates are automatic.
+All plugins share one version: the root `VERSION` file. Every plugin's
+`.claude-plugin/plugin.json` carries it, the generated `.codex-plugin/plugin.json`
+copies it, and marketplace entries never carry one. A runtime package carries it
+too: its `pyproject.toml` version, its `__version__` (which `fzd-fusion
+--version` prints for Fusion) and its entry in `uv.lock`. Setup records
+`__version__` in the state file as `plugin_version`; never write a version out
+anywhere else. Every plugin lists the core plugin, `fuzzydroid`, in
+`dependencies`, so Claude Code installs the core with it. Codex ignores
+`dependencies`, so every Codex install command adds the core first
+(`codex plugin add fuzzydroid@fuzzydroid`).
+`node tools/release.mjs bump X.Y.Z` writes the version everywhere;
+`node tools/release.mjs check` (run in CI) refuses any disagreement and a version
+without a `CHANGELOG.md` section.
 
-The one exception is `pyproject.toml` dependency changes, which require repeating the setup workflow to install new deps. The doctor workflow MUST detect this by hash-comparing `pyproject.toml` and print a clear message.
+Plugins do not ship their own update workflow. The core's `/fuzzydroid:update`
+updates every installed plugin in Claude Code and Codex, then upgrades each
+installed runtime by running that plugin's setup from the new release and its
+doctor (`plugins/fuzzydroid/scripts/runtimes.mjs` holds one adapter per runtime).
+So a plugin with a local runtime keeps:
+
+- setup idempotent and re-runnable from the facts in its state file, without
+  questions;
+- the state file listing every path setup creates outside the plugin folder, so
+  the updater can back it up and restore it;
+- doctor rows that need the application running distinguishable from install
+  checks, since an update never starts, stops or restarts an application;
+- a distinct setup exit code when the setup changed nothing only because the
+  application is running (Fusion's is 3), so the updater leaves that runtime
+  pending instead of failing the whole update.
+
+Doctor MUST detect `pyproject.toml` dependency drift by hash comparison and
+print a clear message, for installs updated outside the updater.
+
+A renamed or split plugin strands its installs unless the updater migrates them,
+so ship the migration (`RENAMED` in `plugins/fuzzydroid/scripts/update.mjs`) in
+the same release as the rename.
 
 ## 8. No stubs in the marketplace manifest (required)
 
@@ -150,7 +186,7 @@ links across plugin subtrees. Neither host needs separate specialist invocations
 
 When adding a new plugin to fuzzydroid:
 
-1. Create `plugins/<name>/` with `.claude-plugin/plugin.json`, `skills/<name>/SKILL.md`, and internal setup/doctor workflows when it has a local runtime.
+1. Create `plugins/<name>/` with `.claude-plugin/plugin.json` (carrying the `VERSION` version and `"dependencies": ["fuzzydroid"]`; Codex ignores `dependencies`, so the plugin's README installs the core first in Codex), `skills/<name>/SKILL.md`, and internal setup/doctor workflows when it has a local runtime. A local runtime also needs an adapter in `plugins/fuzzydroid/scripts/runtimes.mjs` (§7).
 2. For a plugin with a local runtime, create `plugins/<name>/lib/fuzzydroid_<name>/fuzzydroid_<name>/` with `__init__.py`, `setup.py`, `doctor.py`, plus a `pyproject.toml` at `plugins/<name>/lib/fuzzydroid_<name>/pyproject.toml`. Vendor `tools/common/_common.py` into the package and confirm `tools/check_common_sync.py` passes.
 3. For that runtime, add `plugins/<name>/lib/fuzzydroid_<name>/tests/` with `test_setup.py` and `test_doctor.py`.
 4. Add a row to `plugins/<name>/` section in `README.md`.

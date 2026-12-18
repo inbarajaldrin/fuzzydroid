@@ -18,6 +18,17 @@ jobs:
       - run: python -m unittest discover -s tools -p 'test_*.py'
       - run: python tools/check_common_sync.py
       - run: git diff --check
+      # The core plugin's updater and tools/release.mjs need Node 22 or newer.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # Every manifest and runtime package carries VERSION, no marketplace entry has a version, and
+      # CHANGELOG.md has its notes.
+      - run: node tools/release.mjs check
+      # A release tag names VERSION, the version every manifest carries.
+      - if: startsWith(github.ref, 'refs/tags/v')
+        run: node tools/release.mjs check --tag "$GITHUB_REF_NAME"
+      - run: node --test plugins/fuzzydroid/tests/*.test.cjs
 
   python:
     runs-on: ubuntu-latest
@@ -56,6 +67,12 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv run --python 3.11 --extra dev python -m pytest -q
       - run: uv run --python 3.11 --extra dev --with ruff==0.15.10 ruff check fuzzydroid_fusion
+      # The core's tests, on Windows: npm installs claude and codex as .cmd launchers here.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test plugins/fuzzydroid/tests/*.test.cjs
+        working-directory: .
 
   # robo-render runs in two parallel jobs: the fast suites here, the browser contract suite (the
   # longest) in robo-render-contract. Both render in headless Chrome on SwiftShader (the CPU WebGL

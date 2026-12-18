@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "fuzzydroid-kicad"
-version = "0.1.0"
+version = "0.3.0"
 description = "Live KiCad control: official IPC and an embedded main-thread bridge"
 requires-python = ">=3.11"
 license = "Apache-2.0"

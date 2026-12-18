@@ -23,6 +23,10 @@ from sync_plugins import ROOT, generated_files
 # Collection plugins expose several peer skills, each opening one source, and no
 # umbrella skill named after the plugin. Every other plugin exposes exactly one skill.
 COLLECTIONS = {"robo-docs"}
+# Every other plugin depends on the core, which holds the updater. Its one skill is the
+# update command, so it is invoked as /fuzzydroid:update rather than /fuzzydroid:fuzzydroid.
+CORE = "fuzzydroid"
+MAIN_SKILLS = {CORE: "update"}
 
 
 def check_links(name: str, skill: Path, directory: Path) -> list[str]:
@@ -36,7 +40,12 @@ def check_links(name: str, skill: Path, directory: Path) -> list[str]:
     return errors
 
 
-def check_plugin_layout(name: str, directory: Path, collections: set[str] = COLLECTIONS) -> list[str]:
+def check_plugin_layout(
+    name: str,
+    directory: Path,
+    collections: set[str] = COLLECTIONS,
+    main_skills: dict[str, str] = MAIN_SKILLS,
+) -> list[str]:
     """Keep host discovery to the declared entry points and verify their local links."""
     errors = []
     actual = set(directory.rglob("SKILL.md"))
@@ -55,16 +64,38 @@ def check_plugin_layout(name: str, directory: Path, collections: set[str] = COLL
                 errors.append(f"{name}: {skill.relative_to(directory)} name must match its folder")
             errors.extend(check_links(name, skill, directory))
         return errors
-    main = directory / "skills" / name / "SKILL.md"
+    skill = main_skills.get(name, name)
+    main = directory / "skills" / skill / "SKILL.md"
     if actual != {main}:
         errors.append(
-            f"{name}: expected only skills/{name}/SKILL.md; found "
+            f"{name}: expected only skills/{skill}/SKILL.md; found "
             + ", ".join(str(p.relative_to(directory)) for p in sorted(actual))
         )
     if main.is_file():
-        if not re.search(rf"^name: {re.escape(name)}$", main.read_text(), re.MULTILINE):
-            errors.append(f"{name}: main skill name must match the plugin")
+        if not re.search(rf"^name: {re.escape(skill)}$", main.read_text(), re.MULTILINE):
+            errors.append(f"{name}: main skill name must be {skill}")
         errors.extend(check_links(name, main, directory))
+    return errors
+
+
+def check_core(root: Path, catalog: dict, core: str = CORE) -> list[str]:
+    """The core plugin ships the update notice hook, and every other plugin depends on it.
+
+    Versions are tools/release.mjs check's concern: it compares every manifest with VERSION.
+    """
+    errors = []
+    if core not in [entry["name"] for entry in catalog["plugins"]]:
+        return [f"{core}: the core plugin is missing from the marketplace"]
+    for entry in catalog["plugins"]:
+        manifest = json.loads((root / entry["source"] / ".claude-plugin/plugin.json").read_text())
+        dependencies = manifest.get("dependencies", [])
+        if entry["name"] == core:
+            if dependencies:
+                errors.append(f"{core}: the core plugin must not depend on other plugins")
+            if not (root / entry["source"] / "hooks/hooks.json").is_file():
+                errors.append(f"{core}: hooks/hooks.json is missing")
+        elif core not in dependencies:
+            errors.append(f"{entry['name']}: .claude-plugin/plugin.json must depend on {core}")
     return errors
 
 
@@ -73,6 +104,7 @@ def check_files() -> list[str]:
     catalog = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())
     for entry in catalog["plugins"]:
         errors.extend(check_plugin_layout(entry["name"], ROOT / entry["source"]))
+    errors.extend(check_core(ROOT, catalog))
     for path, expected in generated_files().items():
         if not path.is_file() or path.read_text() != expected:
             errors.append(f"{path.relative_to(ROOT)}: run tools/sync_plugins.py")

@@ -31,6 +31,8 @@ python3 tools/check_plugins.py
 python3 -m unittest discover -s tools -p 'test_*.py'
 python3 tools/check_common_sync.py
 git diff --check
+node tools/release.mjs check
+node --test plugins/fuzzydroid/tests/*.test.cjs
 ```
 
 With Codex installed, `python3 tools/check_plugins.py --codex` also loads the
@@ -45,6 +47,48 @@ project or reference archive. Skills retain general methods and reusable tools;
 do not bundle personal session histories. Live Fusion, KiCad, and NVIDIA
 application tests require their respective applications and are separate from
 these unit checks.
+
+## Releasing
+
+fuzzydroid has one version number for every plugin and runtime package.
+
+1. Run `node tools/release.mjs bump X.Y.Z`. It writes `VERSION`, every Claude
+   manifest and every runtime package's version (`pyproject.toml`,
+   `__version__`, `uv.lock`), then regenerates the Codex manifests.
+2. Add a `## X.Y.Z` section to `CHANGELOG.md`, written for users: what changed
+   for them and anything they must do. The updater shows it before an update.
+3. Run `node tools/release.mjs check` and every check above.
+4. Commit, then run the end-to-end test on macOS and Windows
+   (`node tools/e2e/run.mjs`; see `tools/e2e/README.md`). It installs an
+   earlier release with the real Claude Code and Codex, updates it to this
+   commit, and fails an update on purpose to check the rollback and the printed
+   recovery.
+5. Publish the tested tree on `main` as reviewed commits, one per change users
+   would notice, the last one named for the release, and tag that last commit
+   `vX.Y.Z`. CI fails a tag that does not name `VERSION`. Once the tag's CI passes, create a
+   GitHub release whose notes are `node tools/release.mjs notes X.Y.Z`. Update
+   notices and the updater look for that release.
+
+Never tag an older commit afterwards: a failed update's recovery returns to the
+tag of the release that was installed, and expects it to offer every plugin of
+that release.
+
+To try a release on real machines first, push it to a separate private
+repository as a pre-release tag and point a test profile at it. The core reads
+these from `~/.config/fuzzydroid/settings.json`
+(`%APPDATA%\fuzzydroid\settings.json` on Windows), and the environment
+variables override them:
+
+| Setting | Environment variable | Effect |
+|---|---|---|
+| `"source": "owner/repo"` or a git URL | `FUZZYDROID_UPDATE_SOURCE` | Check and update from that repository |
+| `"channel": "prerelease"` | `FUZZYDROID_UPDATE_CHANNEL` | Offer pre-releases too |
+| `"ref": "branch-or-tag"` | `FUZZYDROID_UPDATE_REF` | Update to that branch or tag |
+| `"checkUpdates": false` | `FUZZYDROID_NO_UPDATE_CHECK=1` | No release notices |
+
+For a private GitHub repository, sign in with `gh auth login` or set
+`GH_TOKEN`. To return to the public repository after a trial, set `source` to
+it explicitly.
 
 ## Adding a plugin
 

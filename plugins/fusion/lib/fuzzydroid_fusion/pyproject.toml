@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "fuzzydroid-fusion"
-version = "0.2.0"
+version = "0.3.0"
 description = "fuzzydroid fusion plugin: CLI + bridge client for Autodesk Fusion 360 (search, open, inspect, export STEP/STL/URDF, exec Python in Fusion's runtime)"
 readme = "README.md"
 requires-python = ">=3.11"

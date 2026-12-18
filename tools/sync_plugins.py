@@ -23,11 +23,15 @@ def generated_files() -> dict[Path, str]:
     files = {}
     for entry in catalog["plugins"]:
         plugin = ROOT / entry["source"]
+        # The Codex manifest keeps every field of the Claude one, including the release version
+        # (tools/release.mjs writes it from VERSION) and the dependency on the core plugin, which
+        # Codex ignores: every Codex install command adds the core first.
         manifest = json.loads((plugin / ".claude-plugin/plugin.json").read_text())
         manifest.pop("$schema", None)
         manifest["skills"] = "./skills/"
         manifest["interface"] = {
             "displayName": {
+                "fuzzydroid": "fuzzydroid",
                 "fusion": "Fusion 360",
                 "isaacsim": "Isaac Sim",
                 "isaaclab": "Isaac Lab",

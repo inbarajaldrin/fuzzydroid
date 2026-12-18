@@ -1,6 +1,10 @@
 {
   "name": "robo-render",
   "description": "Render URDFs and CAD to inspect robot assets\u2014joints, limits, frames, units\u2014and let agents explain an issue in 2D or 3D instead of words.",
+  "version": "0.3.0",
+  "dependencies": [
+    "fuzzydroid"
+  ],
   "author": {
     "name": "Aldrin Inbaraj"
   },

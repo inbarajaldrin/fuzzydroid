@@ -79,6 +79,24 @@ the module as `THREE-MESH-BVH-LICENSE.txt`.
 **Used in:** `plugins/robo-render/skills/robo-render/assets/robo-render-font.js`, a subset of `InterVariable.ttf`.
 License: `plugins/robo-render/skills/robo-render/assets/licenses/Inter-OFL.txt`.
 
+## devdroid
+
+**Source:** https://github.com/inbarajaldrin/devdroid
+**Copyright:** Copyright Aldrin Inbaraj
+**License:** Apache-2.0
+**Used in:** `plugins/fuzzydroid/scripts/` (`common.mjs`, `check.mjs`, `session-start.mjs`,
+`update.mjs`), `plugins/fuzzydroid/hooks/hooks.json`, `plugins/fuzzydroid/tests/` and
+`tools/release.mjs` are copied from devdroid's core plugin and release tool and adapted for
+fuzzydroid. Each copied file says so in its header.
+
+## cross-spawn
+
+**Source:** https://github.com/moxystudio/node-cross-spawn
+**Copyright:** Copyright (c) 2018 Made With MOXY Lda <hello@moxy.studio>
+**License:** MIT
+**Used in:** `plugins/fuzzydroid/scripts/programs.mjs` follows cross-spawn's `lib/util/escape.js` to
+quote and escape arguments for `cmd.exe` when the updater starts a Windows `.cmd` launcher.
+
 ## Autodesk Fusion 360 Python API Stubs
 
 **Source:** Autodesk Fusion 360 Python API documentation

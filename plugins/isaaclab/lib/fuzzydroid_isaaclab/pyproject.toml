@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "fuzzydroid-isaaclab"
-version = "0.1.0"
+version = "0.3.0"
 description = "fuzzydroid isaaclab plugin: detect / setup / doctor for Isaac Lab installs, with per-profile launch-guard enforcement"
 readme = "README.md"
 requires-python = ">=3.11"

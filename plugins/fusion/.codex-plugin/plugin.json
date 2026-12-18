@@ -1,6 +1,10 @@
 {
   "name": "fusion",
   "description": "Control Autodesk Fusion 360\u2014search projects, open files, export STEP/STL/URDF, and run Python scripts inside Fusion.",
+  "version": "0.3.0",
+  "dependencies": [
+    "fuzzydroid"
+  ],
   "author": {
     "name": "Aldrin Inbaraj"
   },

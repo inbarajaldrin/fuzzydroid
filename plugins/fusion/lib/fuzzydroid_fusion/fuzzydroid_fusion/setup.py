@@ -3,14 +3,19 @@
 Steps:
   1. Detect platform (abort on Linux).
   2. Check for uv (abort with instructions if missing).
-  3. Ensure the fusion plugin venv exists (one venv per plugin).
-  4. Editable-install lib/fuzzydroid_fusion into the venv.
-  5. Resolve Fusion's AddIns directory.
+  3. Resolve Fusion's AddIns directory, and refuse, changing nothing, to
+     replace a linked add-in while Fusion runs.
+  4. Ensure the fusion plugin venv exists (one venv per plugin).
+  5. Editable-install lib/fuzzydroid_fusion into the venv.
   6. Install the add-in at AddIns/fusion_bridge (a copy, or with --dev-link a
      link to this checkout's add-in; see core.addin_install), and record the
      install in the state file at once.
   7. Remove the stale fusion_bridge entries in Fusion's add-in list while
      Fusion is closed.
+
+Setup exits 0 when done, FUSION_RUNNING_EXIT when it stopped only because
+Fusion is running (the add-in cannot change until Fusion quits), and 1 on any
+other failure.
 
 Fusion starts the installed add-in by itself whenever it starts: its manifest
 asks to run on startup.
@@ -24,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from fuzzydroid_fusion import _common
+from fuzzydroid_fusion import __version__, _common
 from fuzzydroid_fusion.core import addin_install, addins
 from fuzzydroid_fusion._logbook import Logger, utf8_output
 
@@ -33,6 +38,7 @@ __all__ = [
     "PLUGIN_NAME",
     "PLUGIN_VERSION",
     "PYTHON_VERSION",
+    "FUSION_RUNNING_EXIT",
     "fusion_addins_dir",
     "run_setup",
     "prune_addin_lists",
@@ -49,11 +55,15 @@ class SetupResult:
     # or left because Fusion was running ("stale_kept"); see core.addins.
     pruned: list = field(default_factory=list)
     stale_kept: list = field(default_factory=list)
+    # Setup stopped only because Fusion is running: quitting Fusion and running
+    # setup again completes it.
+    fusion_running: bool = False
 
 
 PLUGIN_NAME = "fusion"
-PLUGIN_VERSION = "0.2.0"
+PLUGIN_VERSION = __version__
 PYTHON_VERSION = "3.11"
+FUSION_RUNNING_EXIT = 3
 
 
 def fusion_addins_dir() -> Path:
@@ -141,25 +151,7 @@ def run_setup(
 
     log.success("uv is available")
 
-    # Step 3: Ensure the plugin venv exists (one venv per plugin)
-    venv_path = _common.plugin_venv_path(PLUGIN_NAME)
-    try:
-        _common.ensure_venv(venv_path, python_version=PYTHON_VERSION)
-    except _common.VenvError as e:
-        log.error(f"Failed to create plugin venv: {e}")
-        return SetupResult(ok=False, message=str(e))
-    log.success(f"Plugin venv at {venv_path}")
-
-    # Step 4: Editable install
-    package_dir = plugin_root / "lib" / "fuzzydroid_fusion"
-    try:
-        _common.install_editable(venv_path, package_dir)
-    except _common.VenvError as e:
-        log.error(f"Editable install failed: {e}")
-        return SetupResult(ok=False, message=str(e))
-    log.success(f"Installed {package_dir.name} editable into venv")
-
-    # Step 5: Resolve Fusion AddIns dir
+    # Step 3: Resolve Fusion's AddIns dir, and whether the install may change now
     try:
         addins_dir = fusion_addins_dir()
     except _common.UnsupportedPlatformError as e:
@@ -177,7 +169,6 @@ def run_setup(
 
     addins_dir.mkdir(parents=True, exist_ok=True)
 
-    # Step 6: Install the add-in, and record the install at once
     try:
         previous = _common.load_state(PLUGIN_NAME) or {}
     except ValueError:  # tomllib.TOMLDecodeError: setup rewrites it below
@@ -191,7 +182,27 @@ def run_setup(
     refusal = _dev_link_leaving_while_fusion_runs(target, mode, source)
     if refusal:
         log.error(refusal)
-        return SetupResult(ok=False, message=refusal)
+        return SetupResult(ok=False, message=refusal, fusion_running=True)
+
+    # Step 4: Ensure the plugin venv exists (one venv per plugin)
+    venv_path = _common.plugin_venv_path(PLUGIN_NAME)
+    try:
+        _common.ensure_venv(venv_path, python_version=PYTHON_VERSION)
+    except _common.VenvError as e:
+        log.error(f"Failed to create plugin venv: {e}")
+        return SetupResult(ok=False, message=str(e))
+    log.success(f"Plugin venv at {venv_path}")
+
+    # Step 5: Editable install
+    package_dir = plugin_root / "lib" / "fuzzydroid_fusion"
+    try:
+        _common.install_editable(venv_path, package_dir)
+    except _common.VenvError as e:
+        log.error(f"Editable install failed: {e}")
+        return SetupResult(ok=False, message=str(e))
+    log.success(f"Installed {package_dir.name} editable into venv")
+
+    # Step 6: Install the add-in, and record the install at once
     recorded = previous.get("addin_digest") if previous.get("addin_path") == str(target) else None
     install = addin_install.install_link if mode == addin_install.DEV_LINK else addin_install.install_copy
     try:
@@ -199,7 +210,9 @@ def run_setup(
     except addin_install.AddinInstallError as e:
         log.error(e.message)
         log.info(f"Remedy: {e.remedy}")
-        return SetupResult(ok=False, message=f"{e.message} {e.remedy}")
+        return SetupResult(ok=False, message=f"{e.message} {e.remedy}",
+                           fusion_running=e.remedy == addin_install.QUIT_FUSION_REMEDY
+                           and bool(_fusion_pids()))
     log.success(f"{target} links to {source} (dev link)" if mode == addin_install.DEV_LINK
                 else f"Copied the add-in from {source} into {target}")
 
@@ -349,7 +362,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 1
     plugin_root = Path(plugin_root_str)
     result = run_setup(plugin_root=plugin_root, mode=args.mode)
-    return 0 if result.ok else 1
+    if result.ok:
+        return 0
+    return FUSION_RUNNING_EXIT if result.fusion_running else 1
 
 
 if __name__ == "__main__":
