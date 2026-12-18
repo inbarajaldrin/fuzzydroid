@@ -23,7 +23,7 @@ itself. Pass `--plugin-dir <path>` for a nonstandard KiCad settings folder.
 
 | Result | Do |
 |---|---|
-| The shell finds no `uv`, or `Install uv` | Ask the user to install `uv` (macOS and Linux: `curl -LsSf https://astral.sh/uv/install.sh \| sh`; Windows: `powershell -c "irm https://astral.sh/uv/install.ps1 \| iex"`), then run setup again. |
+| The shell finds no `uv`, or `Install uv` | Ask the user to install `uv` (macOS and Linux: `curl -LsSf https://astral.sh/uv/install.sh \| sh`; Windows: `winget install --id=astral-sh.uv -e`), then run setup again. |
 | `FileNotFoundError`: `No kicad-cli found` | On Linux, ask the user where their KiCad `.AppImage` file is (an update renames it) and rerun with `--kicad-cli <that file>`. Elsewhere, ask the user to install KiCad 10 from kicad.org, or where their `kicad-cli` is. Don't install or reinstall KiCad yourself. |
 | `FileNotFoundError`: `kicad-cli not found at <path>` | The `--kicad-cli` path or `KICAD_CLI` names a missing file. Confirm the right path with the user and rerun with it; if `KICAD_CLI` is stale, rerun with it unset. |
 | `UnsupportedKiCadError` | Tell the user the Flatpak of KiCad isn't supported and that KiCad's distribution package or AppImage is. |

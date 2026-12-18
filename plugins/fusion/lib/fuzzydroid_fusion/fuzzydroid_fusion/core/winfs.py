@@ -1,6 +1,6 @@
 r"""Windows: the folders and files of a handoff (core.handoff), made so that
 the account the handoff runs as can use them but never redirect this
-process.
+process; and the one file of that account's the handoff reads.
 
 The handoff works in a folder of the caller's own temporary folder, which
 the target account may not change. So this module:
@@ -24,8 +24,14 @@ the target account may not change. So this module:
   of the file for as long as it liked;
 - deletes by handle: each entry is opened without following reparse points,
   and a link is deleted itself, never what it points at;
-- gives up an open or a delete that another process's oplock holds longer
-  than STALL_LIMIT seconds (`TimeoutError`; what was not deleted stays).
+- gives up an open or a delete that another process's oplock holds up,
+  within STALL_LIMIT seconds in all, its cancelling included
+  (`TimeoutError`; what was not deleted stays);
+- reads a file in a folder the target controls (`read_beneath`) without
+  following any link: each folder on the way is held open and refused if it
+  is a link, and the file is refused if it is a link, not a file on a disk,
+  or a hard link (it has another name, so could be another's file); the
+  whole read is given up within STALL_LIMIT.
 
 The access list rules (`problems`) and the SID, ACL and SDDL handling are
 plain Python; everything else touches Windows only when called.
@@ -35,6 +41,7 @@ from __future__ import annotations
 import os
 import re
 import threading
+import time
 from collections import namedtuple
 from typing import Iterable, Optional
 
@@ -52,8 +59,10 @@ WRITE_RIGHTS = (0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x10000 | 0x40000 | 0x80000
                 | 0x10000000 | 0x40000000 | 0x02000000)
 
 _SID = re.compile(r"S-1-\d+(-\d+)+")
-# The longest an open or a delete may wait on another process's oplock.
+# The longest an open, a delete or a read beneath may wait on another process's oplock, in
+# all; of it, the last CANCEL_SHARE is kept for cancelling the wait and letting it go.
 STALL_LIMIT = 10.0
+CANCEL_SHARE = 0.1
 
 
 class UnsafeFolder(OSError):
@@ -157,6 +166,8 @@ _BACKUP_SEMANTICS = 0x02000000
 _OPEN_REPARSE_POINT = 0x00200000
 _ATTRIBUTE_TAG_INFO, _DISPOSITION_INFO = 9, 4
 _FILE_ATTRIBUTE_DIRECTORY, _FILE_ATTRIBUTE_REPARSE_POINT = 0x10, 0x400
+_STANDARD_INFO = 1
+_FILE_TYPE_DISK = 1
 _SE_FILE_OBJECT = 1
 _OWNER_SECURITY_INFORMATION, _DACL_SECURITY_INFORMATION = 0x1, 0x4
 _THREAD_TERMINATE = 0x1  # what CancelSynchronousIo needs of a thread
@@ -187,8 +198,13 @@ class _Api:
             _fields_ = [("Internal", ctypes.c_void_p), ("InternalHigh", ctypes.c_void_p),
                         ("Offset", w.DWORD), ("OffsetHigh", w.DWORD), ("hEvent", w.HANDLE)]
 
+        class STANDARD(ctypes.Structure):
+            _fields_ = [("AllocationSize", ctypes.c_int64), ("EndOfFile", ctypes.c_int64),
+                        ("NumberOfLinks", w.DWORD), ("DeletePending", w.BOOLEAN),
+                        ("Directory", w.BOOLEAN)]
+
         self.SECURITY_ATTRIBUTES, self.ATTRIBUTE_TAG = SECURITY_ATTRIBUTES, ATTRIBUTE_TAG
-        self.DISPOSITION, self.OVERLAPPED = DISPOSITION, OVERLAPPED
+        self.DISPOSITION, self.OVERLAPPED, self.STANDARD = DISPOSITION, OVERLAPPED, STANDARD
         P = ctypes.POINTER
 
         def sig(fn, restype, *argtypes):
@@ -200,6 +216,7 @@ class _Api:
         sig(k.WriteFile, w.BOOL, w.HANDLE, w.LPCVOID, w.DWORD, P(w.DWORD), w.LPVOID)
         sig(k.ReadFile, w.BOOL, w.HANDLE, w.LPVOID, w.DWORD, P(w.DWORD), w.LPVOID)
         sig(k.CloseHandle, w.BOOL, w.HANDLE)
+        sig(k.GetFileType, w.DWORD, w.HANDLE)
         sig(k.LocalFree, w.HLOCAL, w.HLOCAL)
         sig(k.GetFileInformationByHandleEx, w.BOOL, w.HANDLE, ctypes.c_int, w.LPVOID, w.DWORD)
         sig(k.SetFileInformationByHandle, w.BOOL, w.HANDLE, ctypes.c_int, w.LPVOID, w.DWORD)
@@ -207,6 +224,7 @@ class _Api:
         sig(k.GetLongPathNameW, w.DWORD, w.LPCWSTR, w.LPWSTR, w.DWORD)
         sig(k.OpenThread, w.HANDLE, w.DWORD, w.BOOL, w.DWORD)
         sig(k.CancelSynchronousIo, w.BOOL, w.HANDLE)
+        sig(k.GetDriveTypeW, w.UINT, w.LPCWSTR)
         sig(a.ConvertStringSecurityDescriptorToSecurityDescriptorW, w.BOOL, w.LPCWSTR, w.DWORD,
             P(w.LPVOID), P(w.ULONG))
         sig(a.GetSecurityInfo, w.DWORD, w.HANDLE, ctypes.c_int, w.DWORD, P(w.LPVOID),
@@ -254,6 +272,12 @@ def _with_descriptor(sddl: str, make):
         return make(api.SECURITY_ATTRIBUTES(c.sizeof(api.SECURITY_ATTRIBUTES), descriptor, False))
     finally:
         api.k.LocalFree(descriptor)
+
+
+def drive_type(root: str) -> int:
+    r"""GetDriveTypeW of the drive root `root` (C:\), as this process's
+    session sees its drive letters."""
+    return _win().k.GetDriveTypeW(root)
 
 
 def make_private_folder(path, sids: Iterable[str], grants: Iterable[tuple[str, int]] = ()) -> None:
@@ -329,8 +353,8 @@ class HeldFile:
 
     def delete(self) -> None:
         """Delete the file; it goes once every handle on it is closed.
-        TimeoutError if another process's oplock holds the delete past
-        STALL_LIMIT seconds: the file stays."""
+        TimeoutError, within STALL_LIMIT seconds, if another process's oplock
+        holds the delete up: the file stays."""
         _dispose(self.handle, self.path)
 
     def close(self) -> None:
@@ -455,6 +479,60 @@ def security_of(path) -> tuple[Optional[str], Optional[list[Ace]]]:
         api.k.CloseHandle(handle)
 
 
+def read_beneath(folder, names: Iterable[str], limit: int) -> bytes:
+    r"""The first `limit` + 1 bytes at most of the file folder\names...,
+    a path whose folders another account may control, read without following
+    any link. `folder` and each folder below it are held open on the way
+    (Pinned), each refused if it is a link or the path reached it through
+    one; the file is opened without following a reparse point and refused if
+    it is one, a folder, not a file on a disk, or has more than one name.
+    FileNotFoundError if any of them is missing; UnsafeFolder if refused;
+    TimeoutError, within STALL_LIMIT seconds in all, if another process's
+    oplock holds it up."""
+    names = list(names)
+    if not names or any(n in ("", ".", "..") or re.search(r'[\\/:]', n) for n in names):
+        raise ValueError(f"not plain names: {names!r}")
+    path = os.path.join(os.fspath(folder), *names)
+    return _bounded(f"reading {path}", lambda: _read_beneath(os.fspath(folder), names, limit))
+
+
+def _read_beneath(folder: str, names: list[str], limit: int) -> bytes:
+    api = _win()
+    pins = []
+    try:
+        path = folder
+        pins.append(Pinned(path))
+        for name in names[:-1]:
+            path = os.path.join(path, name)
+            pins.append(Pinned(path))
+        path = os.path.join(path, names[-1])
+        handle = api.k.CreateFileW(path, _GENERIC_READ, _SHARE_ALL, None, _OPEN_EXISTING,
+                                   _OPEN_REPARSE_POINT, None)
+        if handle in api.invalid:
+            raise api.error(f"opening {path}")
+        try:
+            attributes = _attributes(handle)
+            if attributes & _FILE_ATTRIBUTE_REPARSE_POINT:
+                raise UnsafeFolder(f"{path} is a link (a junction or symlink), not a file", path)
+            if attributes & _FILE_ATTRIBUTE_DIRECTORY:
+                raise UnsafeFolder(f"{path} is a folder, not a file", path)
+            if api.k.GetFileType(handle) != _FILE_TYPE_DISK:
+                raise UnsafeFolder(f"{path} is not a file on a disk", path)
+            info = api.STANDARD()
+            if not api.k.GetFileInformationByHandleEx(handle, _STANDARD_INFO, api.c.byref(info),
+                                                      api.c.sizeof(info)):
+                raise api.error(f"reading what {path} is")
+            if info.NumberOfLinks != 1:
+                raise UnsafeFolder(f"{path} has {info.NumberOfLinks} names (a hard link), so it "
+                                   "may be another account's file", path)
+            return HeldFile(handle, path).read(limit)
+        finally:
+            api.k.CloseHandle(handle)
+    finally:
+        for pin in reversed(pins):
+            pin.close()
+
+
 def remove(path) -> list[str]:
     """Delete `path` without following any link in or at it: a link is
     deleted itself; a folder's entries are deleted first, each by handle.
@@ -525,37 +603,55 @@ def _dispose(handle, path) -> None:
         raise api.error(f"deleting {path}", code)
 
 
-def _bounded(what: str, call, late=None, seconds: Optional[float] = None):
-    """call() on a thread of its own. Should it still wait after `seconds`
-    (STALL_LIMIT), as an open or a delete does while another process holds
-    an oplock on the file and lets nothing break it, its I/O is cancelled
-    and TimeoutError raised; a result that comes in after all is handed to
-    `late`, to let it go."""
-    api = _win()
+def _bounded(what: str, call, late=None, seconds: Optional[float] = None, cancel=None):
+    """call() on a thread of its own, given up within `seconds` (STALL_LIMIT)
+    in all. Should it still wait after all but CANCEL_SHARE of them, as an
+    open or a delete does while another process holds an oplock on the file
+    and lets nothing break it, its I/O is cancelled (`cancel(thread id)`,
+    CancelSynchronousIo by default), its thread given the rest of `seconds`
+    to let go, and TimeoutError raised. A result that comes in once it is
+    given up, however late, is handed to `late`, to let it go."""
     seconds = STALL_LIMIT if seconds is None else seconds
+    deadline = time.monotonic() + seconds
+    lock = threading.Lock()
     box: dict = {}
 
     def run():
         box["thread"] = threading.get_native_id()
         try:
-            box["value"] = call()
+            outcome = ("value", call())
         except BaseException as e:  # noqa: BLE001 - raised again by the caller's thread
-            box["error"] = e
+            outcome = ("error", e)
+        with lock:
+            given_up = box.get("given up", False)
+            if not given_up:
+                box[outcome[0]] = outcome[1]
+        if given_up and outcome[0] == "value" and late is not None:
+            late(outcome[1])
     worker = threading.Thread(target=run, daemon=True)
     worker.start()
-    worker.join(seconds)
-    if worker.is_alive():
-        thread = api.k.OpenThread(_THREAD_TERMINATE, False, box.get("thread", 0))
-        if thread:
-            try:
-                api.k.CancelSynchronousIo(thread)
-            finally:
-                api.k.CloseHandle(thread)
-        worker.join(seconds)
-        if "value" in box and late is not None:
-            late(box["value"])
-        raise TimeoutError(f"{what} waited over {seconds:g}s on another process's hold on it "
-                           "(an oplock), so it was given up")
+    worker.join(seconds * (1 - CANCEL_SHARE))
+    with lock:
+        done = "value" in box or "error" in box
+        box["given up"] = not done
+    if not done:
+        (cancel or _cancel_io)(box.get("thread"))
+        worker.join(max(deadline - time.monotonic(), 0))
+        raise TimeoutError(f"{what} was given up after {seconds:g}s: another process holds it "
+                           "(an oplock) and lets nothing through")
     if "error" in box:
         raise box["error"]
     return box["value"]
+
+
+def _cancel_io(thread_id) -> None:
+    """Cancel the synchronous I/O the thread `thread_id` waits on."""
+    if not thread_id:
+        return
+    api = _win()
+    thread = api.k.OpenThread(_THREAD_TERMINATE, False, thread_id)
+    if thread:
+        try:
+            api.k.CancelSynchronousIo(thread)
+        finally:
+            api.k.CloseHandle(thread)

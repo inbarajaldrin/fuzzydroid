@@ -11,35 +11,66 @@ Fusion running, the console's), `launch` and `quit` hand the command off:
    the console's, or a Fusion running as an account other than its session's
    user, leaves no one target: the command is refused, naming them
    (`handoff_ambiguous`). Of the target, the caller knows only what Windows
-   says: their session, name and SID.
-2. The caller makes a folder for the call in its own temporary folder, which
+   says: their session, name and SID, the profile folder it records for
+   that SID, and their own registry, loaded while they are signed in.
+2. The caller finds the user's own install of the plugin: the venv that
+   venv_path names in their state file, %APPDATA%\fuzzydroid\fusion.toml.
+   Their %APPDATA% is where their registry says (the AppData of their User
+   Shell Folders, which folder redirection and policies set; Windows'
+   %USERPROFILE%\AppData\Roaming if it sets none), expanded as their session
+   expands it: %USERPROFILE% as that profile folder and %USERNAME% as their
+   name, never with the caller's environment; any other variable is
+   refused (`handoff_failed`). Nothing runs as the user to find it.
+   AppData redirected to a network share, or to a drive that is not one of
+   this computer, is never read across the network as the caller
+   (`handoff_not_local`). The state file is the one thing of the user's the
+   caller opens: from the profile folder down if AppData is in it, else
+   from its drive's root, each folder held open and refused if it is a
+   link, the file refused if it is a link or has another name, by handle,
+   no more than STATE_LIMIT bytes, and given up within winfs.STALL_LIMIT
+   should the user's oplock hold it up (`handoff_failed`). Read from
+   elsewhere than the profile, it is still only ever a fuzzydroid\fusion.toml,
+   whose venv_path the caller reads and the task then runs only as the
+   user, with their rights. The venv must be a
+   plain folder on a drive of this computer (handoff_child.venv_problem),
+   whatever separator its steps use; a network drive, or a letter this
+   computer has no drive for (one the user's session maps on its own), is
+   refused (`handoff_not_local`), and child.py checks the letter again as
+   the user, whose session may map it otherwise. Nothing in the venv is
+   opened: a link (a junction) on its path is the user's to make, since the
+   task runs only as them, with their rights. With no state file, no
+   venv_path or an unusable one, the command is refused before any task
+   (`handoff_no_user_install`).
+3. The caller makes a folder for the call in its own temporary folder, which
    the user cannot change, with its final access list from the start: full
    control for the caller and SYSTEM, and for the user only passing through
-   it. In it the caller writes handoff_child.ps1 (as child.ps1, with the
-   command's arguments filled in) and handoff_child.py (as child.py), which
-   the user may only read, and the empty files started.json and result.json,
+   it. In it the caller writes handoff_child.py (as child.py), which the
+   user may only read, and the empty files started.json and result.json,
    whose data alone the user may write: never delete, rename or relink them,
    nor change their attributes, access list or owner.
-3. A one-off Task Scheduler task is registered as that user, by SID, with an
+4. A one-off Task Scheduler task is registered as that user, by SID, with an
    interactive token: it runs only in the user's own signed-in session, and
    no password is stored or needed. Registering a task for another user
-   takes an administrator (`handoff_not_permitted`). Its action is Windows
-   PowerShell, which every Windows has, in a console with no window
-   (conhost --headless), so nothing shows on the user's desktop. Every
-   program, schtasks included, is run by its full path in System32, never by
-   a name Windows would look up in the current folder first. PowerShell runs
-   child.ps1 by its literal path, given in its encoded command: `-File`
-   would read [ and ] in the path as a wildcard and could run another file.
-4. As the user, child.ps1 finds their own install of the plugin, the venv
-   that their state file (%APPDATA%\fuzzydroid\fusion.toml) names, and runs
-   child.py with its Python, in a job object, which runs their fzd-fusion
-   command. It writes the result into result.json in place. With no install
-   there, or its environment gone, the result says so
+   takes an administrator (`handoff_not_permitted`). Its action runs a
+   program directly, with plain arguments: the venv's own pythonw.exe, which
+   opens no console, so nothing shows on the user's desktop, on child.py:
+   `pythonw.exe -I child.py task <appdata> <arguments>`, where <appdata> is
+   the Roaming AppData the caller read the state file in. No shell, script
+   host or console host runs, and nothing is encoded. schtasks is run by its
+   full path in System32, never by a name Windows would look up in the
+   current folder first.
+5. As the user, child.py finds their install again, as their own %APPDATA%
+   says, which must be <appdata>: one state file, the one the caller read,
+   names the venv (`handoff_failed` otherwise, and nothing runs). It runs
+   their fzd-fusion command with that venv's Python, in a job object (see
+   handoff_child). It writes the result into result.json in place. With no install there, or its environment gone, the result says so
    (`handoff_no_user_install`); a user's CLI too old for the command fails
-   typed (`handoff_user_install_outdated`). Since the caller ships both
-   files, the result's layout never depends on the version of the user's
-   plugin.
-5. The caller waits for that result and for the script's process, up to the
+   typed (`handoff_user_install_outdated`). Since the caller ships child.py,
+   the result's layout never depends on the version of the user's plugin.
+   Should Task Scheduler not start the venv's pythonw.exe, the task's last
+   result says why: a missing program is `handoff_no_user_install`, anything
+   else `handoff_failed`.
+6. The caller waits for that result and for child.py's process, up to the
    command's own deadline, reading no more than RESULT_LIMIT bytes and
    trusting nothing in them. It holds started.json and result.json open
    from the moment it makes them, and reads them through those handles, so
@@ -47,17 +78,18 @@ Fusion running, the console's), `launch` and `quit` hand the command off:
    handle and without following any link, the files it made and the folder,
    whatever happened; it returns the result as if the command had run here,
    with `handed_off: {session, user, venv}`.
-6. Past the deadline it ends the task. Task Scheduler then ends the console,
-   and child.ps1, seeing it gone, ends the job: the command's Python and
-   what runs in its job. Fusion and anything else the command started leave
-   the job as they start, so the handoff never stops Fusion itself. The
-   caller never stops a process the user's side names: child.ps1 reports
-   that it stopped the command, and the timeout says whether it did
+7. Past the deadline it ends the task. Task Scheduler then ends the program
+   it started, and child.py's process ends with it or, seeing it gone, ends
+   its job: either way the command's Python and what runs in its job end.
+   Fusion and anything else the command started leave the job as they
+   start, so the handoff never stops Fusion itself. The caller never stops a
+   process the user's side names: it only watches child.py's process, and
+   the timeout says whether that then ended or reported the command stopped
    (`handoff_timeout`).
 
-So the caller never opens, reads or deletes anything the user controls:
-not their profile, their state file or their venv. The caller's folder for
-the handoffs must be one only it, SYSTEM and administrators own or may
+So, of what the user controls, the caller reads their state file alone, as
+above, and never writes or deletes anything of theirs. The caller's folder
+for the handoffs must be one only it, SYSTEM and administrators own or may
 write, reached through no link (`handoff_unsafe_folder` otherwise); it is
 held open while in use, so it cannot be swapped for a link. The task's
 definition is written into the caller's own temporary folder too.
@@ -72,8 +104,8 @@ account running Fusion (see bridge-protocol.md).
 """
 from __future__ import annotations
 
-import base64
 import contextlib
+import csv
 import json
 import os
 import queue
@@ -85,30 +117,38 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Optional
 from xml.sax.saxutils import escape
 
+from fuzzydroid_fusion.core import winfs
 from fuzzydroid_fusion.core.desktop import PlatformError
-from fuzzydroid_fusion.core.handoff_child import HANDED_OFF_ENV
+from fuzzydroid_fusion.core.handoff_child import (HANDED_OFF_ENV, RESULT, STARTED, STATE_LIMIT,
+                                                  drive_problem, path_problem, venv_from_state,
+                                                  venv_problem)
 
 TASK_PREFIX = "fzd-fusion-handoff-"
 FOLDER = "fzd-fusion-handoff"  # in the caller's temporary folder
-SCRIPT, CHILD = "child.ps1", "child.py"
-STARTED, RESULT = "started.json", "result.json"
+CHILD = "child.py"
+# The user's state file, in their Roaming AppData.
+STATE = ("fuzzydroid", "fusion.toml")
+# A user's Roaming AppData when their User Shell Folders set none, as Windows has it.
+DEFAULT_APPDATA = "%USERPROFILE%\\AppData\\Roaming"
 SYSTEM_SID = "S-1-5-18"
 ADMINISTRATORS_SID = "S-1-5-32-544"
 # The most of result.json the caller reads; a larger one is refused.
 RESULT_LIMIT = 1 << 20
-# How long the task may take to start the command (PowerShell loading).
+# How long the task may take to start the command (Python starting).
 START_TIMEOUT = 60.0
+# How often, until child.py reports it started, the caller asks Task Scheduler how the task fares.
+STATUS_EVERY = 2.0
 # Beyond the command's own timeout: Python starting, and the command's last steps.
 MARGIN = 120.0
 # The longest wait between two reads of the result.
 POLL = 0.5
 # How long, once the task is ended, its script has to report the command stopped.
 STOP_GRACE = 15.0
-# An fzd-fusion argument the caller writes into child.ps1: a plain word.
+# An fzd-fusion argument on the task's command line: a plain word.
 _ARGUMENT = re.compile(r"-{0,2}[A-Za-z0-9][A-Za-z0-9._]*(-[A-Za-z0-9._]+)*")
 
 NO_SESSION_REMEDY = ("Ask the user to sign in on the PC (or to set up automatic sign-in), "
@@ -116,15 +156,19 @@ NO_SESSION_REMEDY = ("Ask the user to sign in on the PC (or to set up automatic 
 NOT_PERMITTED_REMEDY = ("Connect with an account that is an administrator of the PC, or as the "
                         "signed-in user; or run the command from a terminal on the user's desktop.")
 DESKTOP_REMEDY = "Run the command from a terminal on the desktop where Fusion runs."
-SCRIPT_REMEDY = ("Run the command again. If it fails the same way, ask the user whether Windows "
-                 "PowerShell may run scripts for their account: an AllSigned execution policy "
-                 "set by group policy refuses the handoff's script, and AppLocker or Windows "
-                 "Defender Application Control (WDAC) run it in Constrained Language Mode, in "
-                 "which it cannot work. Where one of those applies, run the command from a "
-                 "terminal on their desktop instead.")
+START_REMEDY = ("Run the command again. If it fails the same way, ask the user to run the Fusion "
+                "plugin's setup signed in as themselves, which repairs its Python environment; "
+                "or run the command from a terminal on their desktop.")
 TIMEOUT_REMEDY = "Run `fzd-fusion --json launch` to see Fusion's state."
 UNSTOPPED_REMEDY = ("Wait a minute for the command to end in the user's session; then run "
                     "`fzd-fusion --json launch` to see Fusion's state.")
+
+
+def not_local_remedy(user: str) -> str:
+    """Run it as the user, who reads their own files with their own rights."""
+    return (f"Run the command from a terminal on {user}'s desktop, signed in as {user}: there it "
+            "runs as them, with no handoff. Or ask them to keep the Fusion plugin's files on a "
+            "drive of this PC.")
 
 
 def setup_remedy(user: str, update: bool = False) -> str:
@@ -208,20 +252,16 @@ def find_target(system) -> Target:
 # ── What the task runs ───────────────────────────────────────────────────────
 
 
-def child_script(args: list[str]) -> bytes:
-    """handoff_child.ps1 with the fzd-fusion `args` filled in, as PowerShell
-    reads it (UTF-8 with its byte order mark). Each argument must be a plain
-    word, so no value is ever parsed as code; ValueError otherwise."""
+def check_arguments(args: list[str]) -> None:
+    """ValueError unless each fzd-fusion argument is a plain word, which no
+    command line, Task Scheduler or Python reads as anything but itself."""
     for arg in args:
         if not isinstance(arg, str) or not _ARGUMENT.fullmatch(arg):
             raise ValueError(f"not a plain fzd-fusion argument: {arg!r}")
-    text = Path(__file__).with_name("handoff_child.ps1").read_text(encoding="utf-8")
-    listed = ", ".join(f"'{arg}'" for arg in args)
-    return "﻿".encode("utf-8") + text.replace("@(ARGUMENTS)", f"@({listed})", 1).encode("utf-8")
 
 
 def child_program() -> bytes:
-    """handoff_child.py, which child.ps1 runs with the user's Python."""
+    """handoff_child.py, which the task runs with the user's Python."""
     return Path(__file__).with_name("handoff_child.py").read_bytes()
 
 
@@ -236,25 +276,153 @@ def system_folder() -> Path:
     return Path(buf.value)
 
 
-def bootstrap(script: Path) -> str:
-    """The PowerShell command that runs `script` by its literal path. Its
-    path travels in base64, so no character of it is ever parsed as code,
-    and is escaped as a wildcard, so the call runs that file and no other.
-    Being a script file, it runs only where the execution policy allows."""
-    path = base64.b64encode(str(script).encode("utf-8")).decode("ascii")
-    return (f"$script = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{path}')); "
-            "& ([Management.Automation.WildcardPattern]::Escape($script))")
+def pythonw(venv: str) -> str:
+    """The venv's pythonw.exe: its Python, which opens no console."""
+    return str(PureWindowsPath(venv) / "Scripts" / "pythonw.exe")
 
 
-def action(system32: Path, script: Path) -> tuple[str, list[str]]:
-    """The program the task runs and its arguments: Windows PowerShell,
-    running `script`, in a console with no window. None of the arguments
-    comes from the user."""
-    powershell = system32 / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-    command = base64.b64encode(bootstrap(script).encode("utf-16-le")).decode("ascii")
-    return str(system32 / "conhost.exe"), [
-        "--headless", str(powershell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
-        "Bypass", "-EncodedCommand", command]
+def action(venv: str, child: Path, appdata: str, args: list[str]) -> tuple[str, list[str]]:
+    """The program the task runs and its arguments: the user's venv's
+    pythonw.exe, isolated from its environment and the user's site folder
+    (-I), on `child` in its task mode, with the user's Roaming AppData as
+    this account found it (which child.py checks against its own) and the
+    fzd-fusion `args`."""
+    return pythonw(venv), ["-I", str(child), "task", appdata, *args]
+
+
+def expand_appdata(setting: str, profile, user: str) -> str:
+    """`setting`, the AppData of a user's User Shell Folders, expanded as
+    their own session expands it, never with this account's environment:
+    %USERPROFILE% is `profile`, the profile folder Windows records for
+    them, and %USERNAME% the name of `user` (DOMAIN\\name). ValueError for
+    any other variable, whose value for them this account cannot know."""
+    known = {"USERPROFILE": str(profile), "USERNAME": user.rsplit("\\", 1)[-1]}
+
+    def value(found):
+        name = found.group(1)
+        if name.upper() not in known:
+            raise ValueError(f"names %{name}%, which only {user}'s own session expands")
+        return known[name.upper()]
+    return re.sub(r"%([^%]*)%", value, setting)  # a lone % stays, for path_problem to refuse
+
+
+def beneath(path: str, profile) -> tuple[str, tuple[str, ...]]:
+    """Where to read `path` from (winfs.read_beneath): its folder and the
+    names below it. The profile folder Windows records for the user, which
+    only administrators may move, if `path` is in it; else the root of its
+    drive, so that every folder on the way is held and refused if a link."""
+    parts, home = PureWindowsPath(path).parts, PureWindowsPath(profile).parts
+    if [p.lower() for p in parts[:len(home)]] == [p.lower() for p in home]:
+        return str(profile), parts[len(home):]
+    return parts[0], parts[1:]
+
+
+def user_appdata(system, target: Target) -> tuple[str, str, tuple[str, ...]]:
+    """The user's Roaming AppData, as their own registry says (the AppData
+    of their User Shell Folders, DEFAULT_APPDATA if it sets none), expanded
+    as their session expands it; and where to read beneath it from
+    (`beneath`). Nothing is run as the user. A PlatformError if it cannot be
+    told from this account, or it is not on a drive of this computer: AppData
+    redirected to a network share is never read across the network as this
+    account (`handoff_not_local`)."""
+    try:
+        profile = system.profile_folder(target.sid)
+    except FileNotFoundError as e:
+        raise PlatformError(
+            "handoff_no_user_install",
+            f"The command runs {target.user}'s own Fusion plugin, but {e}.",
+            setup_remedy(target.user)) from None
+    except winfs.UnsafeFolder as e:
+        raise PlatformError(
+            "handoff_failed",
+            f"The state file of {target.user}'s Fusion plugin was not read: {e}",
+            DESKTOP_REMEDY) from None
+    try:
+        setting = system.appdata_setting(target.sid)
+    except OSError as e:
+        raise PlatformError(
+            "handoff_failed",
+            f"Where {target.user}'s AppData is, which holds the state file of their Fusion "
+            f"plugin, could not be read from their registry: {e}", DESKTOP_REMEDY) from None
+    setting = DEFAULT_APPDATA if setting is None else setting
+    try:
+        appdata = expand_appdata(setting, profile, target.user)
+    except ValueError as e:
+        raise PlatformError(
+            "handoff_failed",
+            f"{target.user}'s AppData, as their registry records it ({setting[:300]}), {e}, so "
+            "this account cannot tell where the state file of their Fusion plugin is.",
+            DESKTOP_REMEDY) from None
+    problem = path_problem(appdata)
+    if problem and appdata.replace("/", "\\").startswith("\\\\"):
+        raise PlatformError(
+            "handoff_not_local",
+            f"{target.user}'s AppData, which holds the state file of their Fusion plugin, is "
+            f"redirected to {appdata[:300]}, a network share: this account does not read it "
+            "across the network as itself.", not_local_remedy(target.user))
+    if problem:
+        raise PlatformError(
+            "handoff_failed",
+            f"{target.user}'s AppData, which holds the state file of their Fusion plugin, "
+            f"{appdata[:300]}, {problem}, so it was not read.", DESKTOP_REMEDY)
+    problem = drive_problem(appdata, system.drive_type)
+    if problem:
+        raise PlatformError(
+            "handoff_not_local",
+            f"{target.user}'s AppData, which holds the state file of their Fusion plugin, "
+            f"{appdata}, {problem}: this account does not read it across the network as itself.",
+            not_local_remedy(target.user))
+    return (appdata, *beneath(appdata, profile))
+
+
+def user_install(system, target: Target) -> tuple[str, str]:
+    """The venv of the user's own install, which their state file names, and
+    their Roaming AppData, which holds it (user_appdata); a PlatformError
+    before anything else, if there is none to run."""
+    appdata, folder, names = user_appdata(system, target)
+    where = str(PureWindowsPath(appdata, *STATE))
+    try:
+        data = system.read_beneath(folder, (*names, *STATE), STATE_LIMIT)
+    except FileNotFoundError:
+        raise PlatformError(
+            "handoff_no_user_install",
+            f"The command runs {target.user}'s own Fusion plugin, but there is no {where}.",
+            setup_remedy(target.user)) from None
+    except winfs.UnsafeFolder as e:
+        raise PlatformError(
+            "handoff_failed",
+            f"The state file of {target.user}'s Fusion plugin was not read, since it is not safe "
+            f"to read: {e}", DESKTOP_REMEDY) from None
+    except OSError as e:
+        raise PlatformError(
+            "handoff_failed",
+            f"The state file of {target.user}'s Fusion plugin could not be read: {e}",
+            "Run the command again.") from None
+    if len(data) > STATE_LIMIT:
+        raise PlatformError(
+            "handoff_no_user_install",
+            f"The state file of {target.user}'s Fusion plugin, {where}, is larger than "
+            f"{STATE_LIMIT} bytes, so it was not read.", setup_remedy(target.user))
+    venv = venv_from_state(data.decode("utf-8", "replace"))
+    if venv is None:
+        raise PlatformError(
+            "handoff_no_user_install",
+            f"The command runs {target.user}'s own Fusion plugin, but {where} names no venv_path.",
+            setup_remedy(target.user))
+    problem = venv_problem(venv)
+    if problem:
+        raise PlatformError(
+            "handoff_no_user_install",
+            f"The command runs {target.user}'s own Fusion plugin, but the venv_path in {where}, "
+            f"{venv[:300]}, {problem}.", setup_remedy(target.user))
+    problem = drive_problem(venv, system.drive_type)
+    if problem:
+        raise PlatformError(
+            "handoff_not_local",
+            f"The command runs {target.user}'s own Fusion plugin, but the venv_path in {where}, "
+            f"{venv}, {problem}, so the handoff does not run a program from it.",
+            not_local_remedy(target.user))
+    return venv, appdata
 
 
 # ── The task ─────────────────────────────────────────────────────────────────
@@ -278,7 +446,8 @@ def task_xml(sid: str, command: str, arguments: list[str], limit_s: int, expires
     only in their signed-in session (InteractiveToken: no password), without
     elevation, at normal priority, stopped after `limit_s` seconds. It runs
     only when started (its one trigger lies in the past), expires at
-    `expires` (a Unix time) and is then deleted by Task Scheduler itself."""
+    `expires` (a Unix time) and is then deleted by Task Scheduler itself. It
+    is not hidden, and says what made it."""
     args = subprocess.list2cmdline(arguments)
 
     def stamp(t: float) -> str:
@@ -286,6 +455,7 @@ def task_xml(sid: str, command: str, arguments: list[str], limit_s: int, expires
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
+    <Author>fzd-fusion</Author>
     <Description>fzd-fusion: runs one launch or quit in the signed-in user's session, then is deleted.</Description>
   </RegistrationInfo>
   <Triggers>
@@ -310,7 +480,6 @@ def task_xml(sid: str, command: str, arguments: list[str], limit_s: int, expires
     <StartWhenAvailable>false</StartWhenAvailable>
     <AllowStartOnDemand>true</AllowStartOnDemand>
     <Enabled>true</Enabled>
-    <Hidden>true</Hidden>
     <DeleteExpiredTaskAfter>PT0S</DeleteExpiredTaskAfter>
     <ExecutionTimeLimit>PT{int(limit_s)}S</ExecutionTimeLimit>
     <Priority>4</Priority>
@@ -360,9 +529,10 @@ def run(args: list[str], budget: float, system=None) -> tuple[dict, int]:
     `handed_off`, and its exit code.
 
     Raises PlatformError: `no_desktop_session`, `handoff_ambiguous`,
-    `handoff_not_permitted`, `handoff_no_user_install`,
+    `handoff_not_permitted`, `handoff_no_user_install`, `handoff_not_local`,
     `handoff_user_install_outdated`, `handoff_unsafe_folder`,
-    `handoff_failed`, or `handoff_timeout` once `budget` seconds pass.
+    `handoff_failed`, or `handoff_timeout` once `budget` seconds pass;
+    ValueError for an argument that is not a plain word.
     """
     system = system or WindowsSystem()
     target = find_target(system)
@@ -373,31 +543,48 @@ def run(args: list[str], budget: float, system=None) -> tuple[dict, int]:
             f"fzd-fusion runs outside the user's desktop, and this account may not run a command "
             f"in {target.user}'s session (session {target.session}): that takes an administrator.",
             NOT_PERMITTED_REMEDY)
-    script = child_script(args)
+    check_arguments(args)
+    venv, appdata = user_install(system, target)
     start = system.now()
     deadline = start + budget
     expires = time.time() + budget + START_TIMEOUT
     name = task_name(expires)
+    _check_folder(system.handoff_folder() / name)  # before anything is made, run or swept
     try:
-        result = _in_folder(system, name, script, budget, target, start, deadline, expires)
+        result = _in_folder(system, name, args, venv, appdata, budget, target, start, deadline,
+                            expires)
     finally:
         with contextlib.suppress(OSError):
             sweep(system)
-    return _unpack(result, target)
+    return _unpack(result, target, venv)
 
 
-def _in_folder(system, name: str, script: bytes, budget: float, target: Target, start: float,
-               deadline: float, expires: float) -> dict:
+def _check_folder(folder) -> None:
+    """PlatformError `handoff_failed` if the path of the handoff's folder
+    holds a character the task's command line cannot carry as itself: a
+    control character, the quote that would end it, or the % Task Scheduler
+    reads as an environment variable."""
+    if re.search(r'[\x00-\x1f"%]', str(folder)):
+        raise PlatformError(
+            "handoff_failed",
+            f"The handoff's folder, {folder}, holds a character a task's command line cannot "
+            "carry as itself (a control character, \" or %).",
+            "Set TEMP and TMP to a folder whose path holds none, then run the command again.")
+
+
+def _in_folder(system, name: str, args: list[str], venv: str, appdata: str, budget: float,
+               target: Target, start: float, deadline: float, expires: float) -> dict:
     """Register, run and await the task, working in a call folder of its
     own; the task and the folder are gone afterwards, whatever happened."""
     folder = system.call_folder(name, target.sid)
     registered = False
     try:
-        system.write(folder, SCRIPT, script, "read")
+        child = system.path(folder) / CHILD
+        _check_folder(child.parent)  # as Windows spells it, every short name spelled out
         system.write(folder, CHILD, child_program(), "read")
         for empty in (STARTED, RESULT):
             system.write(folder, empty, b"", "write data")
-        command, arguments = action(system.system32(), system.path(folder) / SCRIPT)
+        command, arguments = action(venv, child, appdata, args)
         xml = task_xml(target.sid, command, arguments, int(budget + START_TIMEOUT), expires)
         code, out = _register(system, name, xml)
         if code != 0:
@@ -414,7 +601,8 @@ def _in_folder(system, name: str, script: bytes, budget: float, target: Target, 
                                 f"The task in {target.user}'s session could not be started: "
                                 f"{out.strip()[:500]}", "Run the command again.")
         return _await_result(system, folder, target, min(deadline, start + START_TIMEOUT),
-                             deadline, budget, lambda: _schtasks(system, "/End", "/TN", name))
+                             deadline, budget, lambda: _schtasks(system, "/End", "/TN", name),
+                             lambda: _start_failure(system, name, target, venv))
     except OSError as e:
         raise PlatformError("handoff_failed",
                             f"The command could not be handed off to {target.user}'s session: {e}",
@@ -461,10 +649,13 @@ def _json(text: str):
 
 
 def _await_result(system, folder, target: Target, start_by: float, deadline: float,
-                  budget: float, end) -> dict:
-    """Wait for the task's result, its script's process ending, or the
-    deadline; past it, `end` the task."""
+                  budget: float, end, start_failure) -> dict:
+    """Wait for the task's result, child.py's process ending, or the
+    deadline; past it, `end` the task. Until child.py reports it started,
+    every STATUS_EVERY seconds `start_failure()` says why the task ended
+    without starting it, if it did."""
     pid = None
+    status_at = system.now() + STATUS_EVERY
     while True:
         result = _read_json(system, folder, RESULT, target)
         if result is not None:
@@ -478,6 +669,16 @@ def _await_result(system, folder, target: Target, start_by: float, deadline: flo
                     if result is not None:
                         return result
                     raise _ended_without_result(target)
+            elif system.now() >= status_at:
+                failure = start_failure()
+                if failure is not None:
+                    result = _read_json(system, folder, RESULT, target)
+                    if result is not None:
+                        return result
+                    if _read_json(system, folder, STARTED, target) is None:
+                        raise failure
+                    continue  # it started after all: watch it
+                status_at = system.now() + STATUS_EVERY
         now = system.now()
         until = deadline if pid is not None else start_by
         if now >= until:
@@ -486,35 +687,76 @@ def _await_result(system, folder, target: Target, start_by: float, deadline: flo
                 raise PlatformError(
                     "handoff_failed",
                     f"The task in {target.user}'s session did not start the command in time, "
-                    "so it was ended.", SCRIPT_REMEDY)
-            result = _after_end(system, folder, target)
+                    "so it was ended.", START_REMEDY)
+            result, ended = _after_end(system, folder, target)
             if result is not None and result.get("failure") != "stopped":
                 return result  # it finished after all
-            raise _timed_out(target, budget, stopped=result is not None)
-        if system.wait(min(until - now, POLL)) == "exit":
+            raise _timed_out(target, budget, stopped=result is not None or ended)
+        if pid is None:
+            until = min(until, status_at)
+        if system.wait(max(min(until - now, POLL), 0)) == "exit":
             result = _read_json(system, folder, RESULT, target)
             if result is None:
                 raise _ended_without_result(target)
             return result
 
 
-def _after_end(system, folder, target: Target) -> Optional[dict]:
-    """The result the task's script writes once its task is ended, if it
-    writes one within STOP_GRACE seconds."""
+def _after_end(system, folder, target: Target) -> tuple[Optional[dict], bool]:
+    """The result child.py writes once its task is ended, if it writes one
+    within STOP_GRACE seconds, and whether its process ended by then."""
     until = system.now() + STOP_GRACE
     while True:
         result = _read_json(system, folder, RESULT, target)
         now = system.now()
         if result is not None or now >= until:
-            return result
-        system.wait(min(until - now, POLL))
+            return result, False
+        if system.wait(min(until - now, POLL)) == "exit":
+            return _read_json(system, folder, RESULT, target), True
+
+
+# Task Scheduler's last result for a task not yet run, running, or queued to run.
+_PENDING = {0x41300, 0x41301, 0x41303, 0x41325}
+# A program, or a folder of its path, that is not there.
+_MISSING = {0x80070002, 0x80070003}
+
+
+def _last_result(system, name: str) -> Optional[int]:
+    """The task's last result, as Task Scheduler reports it; None if it
+    cannot be read."""
+    code, out = _schtasks(system, "/Query", "/TN", name, "/V", "/FO", "CSV", "/NH")
+    if code != 0:
+        return None
+    for row in csv.reader(out.splitlines()):
+        if len(row) > 6 and row[1].strip().lstrip("\\") == name:
+            try:
+                return int(row[6].strip()) & 0xFFFFFFFF
+            except ValueError:
+                return None
+    return None
+
+
+def _start_failure(system, name: str, target: Target, venv: str) -> Optional[PlatformError]:
+    """Why the task ended before child.py reported it started, as its last
+    result says; None while it has not ended."""
+    code = _last_result(system, name)
+    if code is None or code in _PENDING:
+        return None
+    if code in _MISSING:
+        return PlatformError(
+            "handoff_no_user_install",
+            f"Task Scheduler could not start {pythonw(venv)}, the Python of {target.user}'s Fusion "
+            f"plugin (0x{code:08X}): it, or its folder, is missing.", setup_remedy(target.user))
+    return PlatformError(
+        "handoff_failed",
+        f"The task in {target.user}'s session ended before it started the command: Task "
+        f"Scheduler reports 0x{code:08X} for running {pythonw(venv)}.", START_REMEDY)
 
 
 def _timed_out(target: Target, budget: float, stopped: bool) -> PlatformError:
-    """`handoff_timeout`, saying whether the task's script reported that it
-    stopped the command."""
-    after = ("the handoff's script there then stopped the command's Python and what it ran "
-             "in its job" if stopped else
+    """`handoff_timeout`, saying whether the task's process there ended or
+    reported that it stopped the command."""
+    after = ("the handoff's process there then ended, and with it the command's Python and what "
+             "it ran in its job" if stopped else
              f"nothing in that session confirmed within {STOP_GRACE:.0f}s that the command "
              "stopped, so it may still be running there")
     return PlatformError(
@@ -528,7 +770,7 @@ def _timed_out(target: Target, budget: float, stopped: bool) -> PlatformError:
 def _ended_without_result(target: Target) -> PlatformError:
     return PlatformError("handoff_failed",
                          f"The command handed off to {target.user}'s session ended without a "
-                         "result.", SCRIPT_REMEDY)
+                         "result.", START_REMEDY)
 
 
 def _text(value, limit: int = 2000) -> str:
@@ -536,11 +778,12 @@ def _text(value, limit: int = 2000) -> str:
     return value[:limit] if isinstance(value, str) else ""
 
 
-def _unpack(result: dict, target: Target) -> tuple[dict, int]:
+def _unpack(result: dict, target: Target, venv: Optional[str] = None) -> tuple[dict, int]:
     """The handed-off command's JSON result and exit code, whatever version of
     the plugin the user runs; a typed error when it gave none. Everything in
-    `result` comes from the user's session, so nothing in it is trusted."""
-    venv = _text(result.get("venv"), 1000) or None
+    `result` comes from the user's session, so nothing in it is trusted; the
+    venv is the one it names, else `venv`, the one its task ran."""
+    venv = _text(result.get("venv"), 1000) or venv
     handed = {"session": target.session, "user": target.user, "venv": venv}
     failure, detail = result.get("failure"), _text(result.get("detail"))
     if failure == "no_install":
@@ -549,10 +792,21 @@ def _unpack(result: dict, target: Target) -> tuple[dict, int]:
             f"The command runs {target.user}'s own Fusion plugin, the install matching the add-in "
             f"their Fusion runs, but {detail or 'it could not be found'}.",
             setup_remedy(target.user))
+    if failure == "appdata":
+        raise PlatformError(
+            "handoff_failed",
+            f"In {target.user}'s session, the Fusion plugin's state file is not where this account "
+            f"read it: {detail or 'their AppData differs'}. So nothing was run.", DESKTOP_REMEDY)
+    if failure == "not_local":
+        raise PlatformError(
+            "handoff_not_local",
+            f"The command runs {target.user}'s own Fusion plugin, but in their session "
+            f"{detail or 'its venv is not on a drive of this computer'}, so it was not run.",
+            not_local_remedy(target.user))
     if failure is not None:
         raise PlatformError("handoff_failed",
                             f"The command could not run in {target.user}'s session: "
-                            f"{detail or 'no reason given'}", SCRIPT_REMEDY)
+                            f"{detail or 'no reason given'}", START_REMEDY)
     record = _json(_text(result.get("record"), RESULT_LIMIT))
     if not isinstance(record, dict):
         stderr = _text(result.get("stderr"), 4000).strip()
@@ -608,8 +862,8 @@ _GRANTS = {"read": "READ", "write data": "WRITE_DATA"}
 
 class WindowsSystem:
     """What a handoff needs of Windows: sessions and their users, the
-    accounts' SIDs, this account's handoff folders (core.winfs), schtasks,
-    and waits on a process."""
+    accounts' SIDs, the user's state file, this account's handoff folders
+    (core.winfs), schtasks, and waits on a process."""
 
     def __init__(self):
         from fuzzydroid_fusion.core import windows
@@ -654,10 +908,31 @@ class WindowsSystem:
     def system32(self) -> Path:
         return system_folder()
 
+    def drive_type(self, root: str) -> int:
+        return winfs.drive_type(root)
+
+    def profile_folder(self, sid: str) -> Path:
+        return profile_folder(sid)
+
+    def appdata_setting(self, sid: str) -> Optional[str]:
+        return appdata_setting(sid)
+
+    def read_beneath(self, folder, names, limit: int) -> bytes:
+        """The first `limit` + 1 bytes at most of folder\\names..., read
+        through no link (winfs.read_beneath). FileNotFoundError if it is
+        missing; winfs.UnsafeFolder, TimeoutError or another OSError if it
+        cannot be read safely."""
+        return winfs.read_beneath(folder, names, limit)
+
     # This account's handoff folders
 
     def _trusted(self) -> set:
         return {SYSTEM_SID, ADMINISTRATORS_SID, self.my_sid()}
+
+    def handoff_folder(self) -> Path:
+        """This account's handoff folder, <temporary folder>\\fzd-fusion-handoff,
+        by its path alone: nothing is opened or made."""
+        return Path(tempfile.gettempdir()) / FOLDER
 
     def _base(self) -> list:
         """This account's handoff folder, <temporary folder>\\fzd-fusion-handoff,
@@ -668,8 +943,8 @@ class WindowsSystem:
         handoff folder."""
         from fuzzydroid_fusion.core import winfs
 
-        temp = Path(tempfile.gettempdir())
-        base = temp / FOLDER
+        base = self.handoff_folder()
+        temp = base.parent
         pins = []
         try:
             if not winfs.is_local(temp):
@@ -762,7 +1037,7 @@ class WindowsSystem:
 
     def leftovers(self) -> list[str]:
         """The names in this account's handoff folder."""
-        base = Path(tempfile.gettempdir()) / FOLDER
+        base = self.handoff_folder()
         try:
             return os.listdir(base)
         except OSError:
@@ -813,6 +1088,57 @@ def _long(pinned) -> Path:
     if final.startswith("\\\\?\\") and not final.startswith("\\\\?\\UNC\\"):
         final = final[4:]
     return Path(final)
+
+
+_PROFILES = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList"
+
+
+def profile_folder(sid: str) -> Path:
+    """The profile folder Windows records for the account `sid`, which only
+    administrators may change. FileNotFoundError if it records none;
+    winfs.UnsafeFolder if it is not on a drive of this computer."""
+    import winreg
+
+    if not re.fullmatch(r"S-1-\d+(-\d+)+", sid):
+        raise ValueError(f"not a SID: {sid!r}")
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, f"{_PROFILES}\\{sid}") as key:
+            value, _ = winreg.QueryValueEx(key, "ProfileImagePath")
+    except FileNotFoundError:
+        raise FileNotFoundError(f"Windows records no profile folder for {sid}") from None
+    path = winreg.ExpandEnvironmentStrings(value) if isinstance(value, str) else ""
+    if not winfs.is_local(path):
+        raise winfs.UnsafeFolder(f"the profile folder of {sid}, {path!r}, is not on a drive of "
+                                 "this computer", path)
+    return Path(path)
+
+
+_SHELL_FOLDERS = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
+
+
+def appdata_setting(sid: str) -> Optional[str]:
+    """The AppData of the User Shell Folders of the account `sid`, as its
+    own registry holds it (HKEY_USERS\\<sid>, loaded while it is signed in),
+    unexpanded: where folder redirection or a policy puts its Roaming
+    AppData. None if it sets none. OSError if its registry is not loaded or
+    the value is not text."""
+    import winreg
+
+    if not re.fullmatch(r"S-1-\d+(-\d+)+", sid):
+        raise ValueError(f"not a SID: {sid!r}")
+    try:
+        hive = winreg.OpenKey(winreg.HKEY_USERS, sid)
+    except FileNotFoundError:
+        raise FileNotFoundError(f"the registry of {sid} is not loaded (HKEY_USERS\\{sid})") from None
+    with hive:
+        try:
+            with winreg.OpenKey(hive, _SHELL_FOLDERS) as key:
+                value, kind = winreg.QueryValueEx(key, "AppData")
+        except FileNotFoundError:
+            return None
+    if kind not in (winreg.REG_SZ, winreg.REG_EXPAND_SZ) or not isinstance(value, str):
+        raise OSError(f"HKEY_USERS\\{sid}\\{_SHELL_FOLDERS}\\AppData is not text")
+    return value
 
 
 def console_session() -> Optional[int]:

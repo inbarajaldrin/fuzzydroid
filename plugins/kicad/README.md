@@ -33,7 +33,7 @@ name: `/kicad:kicad` in Claude Code, `$kicad:kicad` in Codex.
   the AppImage or your distribution's package.
 - [`uv`](https://docs.astral.sh/uv/), a Python package manager:
   - macOS and Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`
-  - Windows: `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`
+  - Windows: `winget install --id=astral-sh.uv -e`
 - On Ubuntu, the AppImage needs FUSE 2: `sudo apt install libfuse2`
   (`libfuse2t64` on 24.04). The Flatpak build of KiCad isn't supported.
 

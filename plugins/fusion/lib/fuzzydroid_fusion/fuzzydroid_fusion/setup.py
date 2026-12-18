@@ -132,7 +132,7 @@ def run_setup(
         msg = (
             "uv is not installed. Install it first:\n"
             "  macOS: curl -LsSf https://astral.sh/uv/install.sh | sh\n"
-            "  Windows: powershell -c \"irm https://astral.sh/uv/install.ps1 | iex\"\n"
+            "  Windows: winget install --id=astral-sh.uv -e\n"
             "Then re-run fusion setup workflow."
         )
         log.error("uv not found")

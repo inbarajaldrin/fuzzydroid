@@ -31,8 +31,7 @@ fuzzydroid_fusion/
 │   ├── windows.py         # its Windows implementation (UI Automation)
 │   ├── fusion_state.py    # Fusion's logs, recovery list and upload queue, read
 │   ├── handoff.py         # Windows: `launch` and `quit` handed off to the signed-in user's desktop session
-│   ├── handoff_child.ps1  # its half run in that session, as the user: finds their own install
-│   ├── handoff_child.py   # and runs the command with it
+│   ├── handoff_child.py   # its half run in that session, as the user: finds their own install and runs the command with it
 │   ├── winfs.py           # Windows: the handoff's folders and files, made, read and deleted safely
 │   ├── winpipe.py         # Windows: the bridge's named pipe (the same file as the add-in's lib/winpipe.py)
 │   └── session.py         # CLI session state (undo/redo, history)

@@ -1,16 +1,19 @@
 """The folders and files of a handoff (core.winfs), in the caller's own
-temporary folder: the access list rules and the parsing of SIDs and ACLs run
-on every OS; making, holding, checking, reading and deleting folders and
-files, and core.handoff's own handoff folder, run against Windows itself,
-with junctions, which need no privilege."""
+temporary folder, and the user's state file it reads: the access list rules
+and the parsing of SIDs and ACLs run on every OS; making, holding, checking,
+reading and deleting folders and files, reading a file beneath folders
+another account controls, and core.handoff's own handoff folder, run
+against Windows itself, with junctions and hard links, which need no
+privilege."""
 import ctypes
 import os
+import shutil
 import struct
 import subprocess
 import tempfile
 import threading
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 
@@ -120,6 +123,62 @@ class TestRules:
                                              ("C:relative", False), ("relative", False)])
     def test_only_a_drive_of_this_computer_is_local(self, path, local):
         assert winfs.is_local(path) is local
+
+
+class TestTheStallLimit:
+    """An open, a delete or a read another process's oplock holds up is
+    given up within STALL_LIMIT in all: the wait after its I/O is cancelled
+    comes out of the same limit, never on top of it. Run on every OS, with
+    a hook in place of CancelSynchronousIo."""
+
+    LIMIT = 1.0
+
+    def stalled(self, release):
+        """A call that waits until `release` is set, whatever cancels it."""
+        def call():
+            release.wait(30)
+            return "late"
+        return call
+
+    def test_a_cancel_the_call_ignores_still_gives_up_within_the_limit(self):
+        release, cancelled = threading.Event(), []
+        start = time.monotonic()
+        try:
+            with pytest.raises(TimeoutError, match="given up after 1s"):
+                winfs._bounded("opening x", self.stalled(release), seconds=self.LIMIT,
+                               cancel=cancelled.append)
+            elapsed = time.monotonic() - start
+        finally:
+            release.set()
+        assert self.LIMIT * (1 - winfs.CANCEL_SHARE) - 0.05 <= elapsed < self.LIMIT + 0.25
+        assert len(cancelled) == 1 and isinstance(cancelled[0], int)
+
+    def test_the_default_limit_is_stall_limit(self, monkeypatch):
+        monkeypatch.setattr(winfs, "STALL_LIMIT", 0.5)
+        release = threading.Event()
+        start = time.monotonic()
+        try:
+            with pytest.raises(TimeoutError):
+                winfs._bounded("opening x", self.stalled(release), cancel=lambda _: None)
+            assert time.monotonic() - start < 0.5 + 0.25
+        finally:
+            release.set()
+
+    def test_a_result_that_comes_in_once_given_up_is_let_go(self):
+        release, late = threading.Event(), []
+        with pytest.raises(TimeoutError):
+            winfs._bounded("opening x", self.stalled(release), late=late.append,
+                           seconds=0.3, cancel=lambda _: release.set())
+        deadline = time.monotonic() + 5
+        while not late and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert late == ["late"]
+
+    def test_a_call_in_time_returns_or_raises_as_itself(self):
+        assert winfs._bounded("x", lambda: 7, seconds=self.LIMIT, cancel=None) == 7
+        with pytest.raises(PermissionError):
+            winfs._bounded("x", lambda: (_ for _ in ()).throw(PermissionError(13, "denied")),
+                           seconds=self.LIMIT, cancel=None)
 
 
 # ── Against Windows itself ──────────────────────────────────────────────────
@@ -233,9 +292,9 @@ class TestFilesOnWindows:
         assert path.read_bytes() == b""
 
     def test_a_link_where_a_file_would_be_made_is_never_followed(self, tmp_path, sentinel):
-        _junction(tmp_path / "child.ps1", sentinel)
+        _junction(tmp_path / "child.py", sentinel)
         with pytest.raises(OSError):  # it exists (a folder link: access is denied)
-            winfs.create_file(tmp_path / "child.ps1", b"x", [winfs.SYSTEM, _me()])
+            winfs.create_file(tmp_path / "child.py", b"x", [winfs.SYSTEM, _me()])
         assert sorted(os.listdir(sentinel)) == ["keep.txt"]
 
     def test_a_held_file_is_read_from_its_start_and_no_further_than_the_limit(self, tmp_path):
@@ -257,13 +316,13 @@ class TestFilesOnWindows:
         assert not path.exists()
 
     def test_a_file_not_held_is_closed_once_made(self, tmp_path):
-        path = tmp_path / "child.ps1"
+        path = tmp_path / "child.py"
         assert winfs.create_file(path, b"x", [winfs.SYSTEM, _me()]) is None
         path.unlink()  # no handle of this process holds it
 
 
 def _write_in_place(path, data):
-    """Write `data` over the file `path`, as child.ps1 does: write data only,
+    """Write `data` over the file `path`, as child.py does: write data only,
     sharing read, write and delete."""
     from ctypes import wintypes as w
 
@@ -288,6 +347,8 @@ _EXCLUSIVE = ("level 1", "batch", "filter", "RW", "RWH")
 _LEGACY = {"level 1": 0x00090000, "batch": 0x00090008, "filter": 0x0009005C}
 _LEVELS = {"R": 1, "RH": 3, "RW": 5, "RWH": 7}  # read, handle and write caching
 _ERROR_OPLOCK_NOT_GRANTED = 300
+# How long a stall these tests let through, with STALL_LIMIT at 1s: the limit, and a thread's start.
+_BOUND = 1.6
 
 
 class _Oplock:
@@ -346,7 +407,7 @@ def _within(seconds, call):
 @windows_only
 class TestATargetsOplockOnWindows:
     """The target may open started.json and result.json to write their data,
-    and read child.ps1 and child.py; with an oplock on one it could hold any
+    and read child.py; with an oplock on one it could hold any
     other open of it until it let go. The caller holds the files it reads
     and deletes them through that handle: no oplock it could take then
     stalls a read, and a delete it holds up is given up within
@@ -389,7 +450,7 @@ class TestATargetsOplockOnWindows:
             assert oplock.granted
             start = time.monotonic()
             outcome = _within(10, held.delete)
-            assert isinstance(outcome, TimeoutError) and time.monotonic() - start < 5
+            assert isinstance(outcome, TimeoutError) and time.monotonic() - start < _BOUND
             assert os.path.exists(held.path)
         finally:
             oplock.close()
@@ -399,20 +460,131 @@ class TestATargetsOplockOnWindows:
 
     @pytest.mark.parametrize("kind", ["batch", "RWH", "RH"])
     def test_deleting_a_script_the_target_holds_an_oplock_on_is_given_up(self, tmp_path, kind):
-        """child.ps1 and child.py are not held (PowerShell and Python open
-        them sharing no delete): deleting one by path is given up the same
-        way, whatever oplock the target took on it."""
-        path = tmp_path / "child.ps1"
+        """child.py is not held (Python opens it sharing no delete): deleting
+        it by path is given up the same way, whatever oplock the target took
+        on it."""
+        path = tmp_path / "child.py"
         winfs.create_file(path, b"x", [winfs.SYSTEM, _me()], [(ALICE, winfs.READ)])
         oplock = _Oplock(path, kind, access=winfs.READ, share=0x1)
         try:
             assert oplock.granted
             start = time.monotonic()
             left = _within(10, lambda: winfs.remove(path))
-            assert left != "stalled" and len(left) == 1 and time.monotonic() - start < 5
+            assert left != "stalled" and len(left) == 1
+            assert time.monotonic() - start < _BOUND
         finally:
             oplock.close()
         assert winfs.remove(path) == [] and not path.exists()
+
+
+@windows_only
+class TestReadingAFileBeneathAnotherAccountsFoldersOnWindows:
+    """The user's state file, which the caller reads as itself (an
+    administrator), in folders the user controls: through no link, never a
+    file under another name, and never stalled past STALL_LIMIT."""
+
+    NAMES = ("AppData", "Roaming", "fuzzydroid", "fusion.toml")
+
+    @pytest.fixture
+    def profile(self, tmp_path):
+        profile = tmp_path / "alice"
+        state = profile.joinpath(*self.NAMES)
+        state.parent.mkdir(parents=True)
+        state.write_bytes(b'venv_path = "C:\\\\v"\n')
+        return profile
+
+    def test_it_reads_the_file_no_further_than_the_limit(self, profile):
+        assert winfs.read_beneath(profile, self.NAMES, 1 << 16) == b'venv_path = "C:\\\\v"\n'
+        assert winfs.read_beneath(profile, self.NAMES, 4) == b"venv_"
+
+    @pytest.mark.parametrize("missing", [1, 2, 3, 4])
+    def test_a_missing_file_or_folder_is_not_found(self, profile, missing):
+        target = profile.joinpath(*self.NAMES[:missing])
+        if target.is_dir():
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+        with pytest.raises(FileNotFoundError):
+            winfs.read_beneath(profile, self.NAMES, 100)
+
+    @pytest.mark.parametrize("link", [1, 2, 3], ids=["AppData", "Roaming", "fuzzydroid"])
+    def test_a_junction_on_the_way_is_refused_and_never_followed(self, profile, tmp_path, link):
+        elsewhere = tmp_path / "elsewhere"
+        shutil.copytree(profile.joinpath(*self.NAMES[:link]), elsewhere)
+        shutil.rmtree(profile.joinpath(*self.NAMES[:link]))
+        _junction(profile.joinpath(*self.NAMES[:link]), elsewhere)
+        with pytest.raises(winfs.UnsafeFolder) as e:
+            winfs.read_beneath(profile, self.NAMES, 100)
+        assert "link" in str(e.value)
+
+    def test_a_profile_reached_through_a_junction_is_refused(self, profile, tmp_path):
+        _junction(tmp_path / "via", profile.parent)
+        with pytest.raises(winfs.UnsafeFolder):
+            winfs.read_beneath(tmp_path / "via" / profile.name, self.NAMES, 100)
+
+    def test_a_hard_link_to_another_file_is_refused(self, profile, tmp_path):
+        """A hard link gives the file another name: it may be a file the
+        user may not read, which the caller would read for them."""
+        secret = tmp_path / "secret.toml"
+        secret.write_bytes(b'venv_path = "C:\\\\secret"\n')
+        state = profile.joinpath(*self.NAMES)
+        state.unlink()
+        os.link(secret, state)
+        with pytest.raises(winfs.UnsafeFolder) as e:
+            winfs.read_beneath(profile, self.NAMES, 100)
+        assert "hard link" in str(e.value)
+
+    def test_a_folder_in_the_files_place_is_refused(self, profile):
+        state = profile.joinpath(*self.NAMES)
+        state.unlink()
+        state.mkdir()
+        with pytest.raises(OSError):
+            winfs.read_beneath(profile, self.NAMES, 100)
+
+    @pytest.mark.parametrize("names", [(), ("..", "x"), ("a\\b",), ("a/b",), ("C:x",), ("",)])
+    def test_only_plain_names_are_taken(self, profile, names):
+        with pytest.raises(ValueError):
+            winfs.read_beneath(profile, names, 100)
+
+    def test_a_file_is_read_beneath_a_drives_root(self, profile):
+        """AppData redirected out of the profile is read from its drive's root."""
+        parts = PureWindowsPath(profile).parts
+        data = winfs.read_beneath(parts[0], (*parts[1:], *self.NAMES), 100)
+        assert data == b'venv_path = "C:\\\\v"\n'
+
+    def test_the_users_appdata_is_where_their_registry_says_and_their_session_agrees(self):
+        """This account's own: what the caller finds in its registry, expanded
+        against its profile folder, is the %APPDATA% its session has."""
+        me = _me()
+        system = handoff.WindowsSystem.__new__(handoff.WindowsSystem)
+        system._me = None
+        target = handoff.Target(session=0, user=handoff.account_name(me) or "me", sid=me)
+        appdata, folder, names = handoff.user_appdata(system, target)
+        assert os.path.normcase(appdata) == os.path.normcase(os.environ["APPDATA"])
+        assert os.path.normcase(os.path.join(folder, *names)) == os.path.normcase(appdata)
+        with pytest.raises(FileNotFoundError, match="is not loaded"):
+            handoff.appdata_setting("S-1-5-21-1111111111-2222222222-3333333333-99999")
+
+    def test_the_profile_folder_is_the_one_windows_records_for_the_account(self):
+        assert (os.path.normcase(handoff.profile_folder(_me()))
+                == os.path.normcase(os.environ["USERPROFILE"]))
+        with pytest.raises(FileNotFoundError) as e:
+            handoff.profile_folder("S-1-5-21-1111111111-2222222222-3333333333-99999")
+        assert "records no profile folder" in str(e.value)
+
+    @pytest.mark.parametrize("kind", ["batch", "RWH"])
+    def test_an_oplock_the_user_holds_is_given_up_within_the_limit(self, profile, monkeypatch,
+                                                                   kind):
+        monkeypatch.setattr(winfs, "STALL_LIMIT", 1.0)
+        oplock = _Oplock(profile.joinpath(*self.NAMES), kind, access=winfs.READ, share=0x1)
+        try:
+            assert oplock.granted
+            start = time.monotonic()
+            outcome = _within(10, lambda: winfs.read_beneath(profile, self.NAMES, 100))
+            assert isinstance(outcome, TimeoutError) and time.monotonic() - start < _BOUND
+        finally:
+            oplock.close()
+        assert winfs.read_beneath(profile, self.NAMES, 100).startswith(b"venv_path")
 
 
 @windows_only
@@ -456,9 +628,9 @@ class TestTheHandoffFoldersOnWindows:
                                                                                     system):
         folder = system.call_folder(handoff.task_name(2 ** 40), ALICE)
         try:
-            system.write(folder, handoff.SCRIPT, b"script", "read")
+            system.write(folder, handoff.CHILD, b"child", "read")
             system.write(folder, handoff.RESULT, b"", "write data")
-            for name, mask in ((handoff.SCRIPT, winfs.READ), (handoff.RESULT, winfs.WRITE_DATA)):
+            for name, mask in ((handoff.CHILD, winfs.READ), (handoff.RESULT, winfs.WRITE_DATA)):
                 _, aces = winfs.security_of(folder.path / name)
                 assert [(a.sid, a.mask) for a in aces] == [
                     (winfs.SYSTEM, FULL), (_me(), FULL), (ALICE, mask)]
@@ -498,7 +670,7 @@ class TestTheHandoffFoldersOnWindows:
         the link is never followed; the sweep then deletes the link itself."""
         name = handoff.task_name(1)
         folder = system.call_folder(name, ALICE)
-        system.write(folder, handoff.SCRIPT, b"script", "read")
+        system.write(folder, handoff.CHILD, b"child", "read")
         _junction(folder.path / "planted", sentinel)
         system.discard(folder)
         assert sorted(os.listdir(folder.path)) == ["planted"]

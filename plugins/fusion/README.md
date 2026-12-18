@@ -31,7 +31,7 @@ skill by name: `/fusion:fusion` in Claude Code, `$fusion:fusion` in Codex.
 - macOS, or Windows 10 or later (Fusion 360 has no Linux build).
 - [`uv`](https://docs.astral.sh/uv/), a Python package manager:
   - macOS: `curl -LsSf https://astral.sh/uv/install.sh | sh`
-  - Windows: `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`
+  - Windows: `winget install --id=astral-sh.uv -e`
 - Autodesk Fusion 360.
 - On macOS, give your terminal or agent app the Accessibility permission
   (System Settings › Privacy & Security › Accessibility), so Fusion's dialogs

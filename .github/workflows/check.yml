@@ -39,8 +39,9 @@ jobs:
         run: uv run --python 3.11 --extra dev --with ruff==0.15.10 ruff check . ../../scripts
 
   # The Fusion suite on Windows, where its Windows-only tests run against Windows itself: the
-  # handoff's folders, files and access lists, Windows PowerShell running the handoff's script,
-  # and the bridge's named pipe and its owner and access list checks. GitHub's Windows runners
+  # handoff's folders, files and access lists, the user's state file read through no link, the
+  # handoff's child.py run by a venv's pythonw.exe as its task runs it, and the bridge's named
+  # pipe and its owner and access list checks. GitHub's Windows runners
   # run elevated, so the tests that take an administrator run too; only those that need a live
   # Fusion skip. The checkout keeps each file's bytes as committed, as on the other runners.
   fusion-windows:

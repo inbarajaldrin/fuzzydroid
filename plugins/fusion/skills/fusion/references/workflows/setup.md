@@ -18,7 +18,7 @@ line and what to do after `Remedy:`.
 
 | Result | Do |
 |---|---|
-| The shell finds no `uv` | Ask the user to install `uv` (macOS: `curl -LsSf https://astral.sh/uv/install.sh \| sh`; Windows: `powershell -c "irm https://astral.sh/uv/install.ps1 \| iex"`), then run setup again. Don't install it yourself any other way. |
+| The shell finds no `uv` | Ask the user to install `uv` (macOS: `curl -LsSf https://astral.sh/uv/install.sh \| sh`; Windows: `winget install --id=astral-sh.uv -e`), then run setup again. Don't install it yourself any other way. |
 | `Linux is not supported` | Tell the user: Fusion has no Linux build. |
 | `Fusion 360 Add-Ins directory parent does not exist` | Ask the user to install Fusion and open it once, then run setup again. |
 | `... links to ..., and Fusion is running` | Run `fzd-fusion --json quit`, run setup again, then `fzd-fusion --json launch`. |
