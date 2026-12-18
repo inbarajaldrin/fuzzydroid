@@ -8,14 +8,23 @@ import os
 import shutil
 import subprocess
 import tarfile
+import urllib.error
 import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 
-from fuzzydroid_kicad.platform import default_venv_path
+from fuzzydroid_kicad.platform import default_venv_path, detect_os
 
 from . import __version__
-from .paths import cli_path, python_path, state_path
+from ._common import find_program
+from .paths import (
+    NATIVE_MAJOR,
+    REMEDY,
+    cli_command,
+    cli_path,
+    python_path,
+    state_path,
+)
 from .paths import plugin_dir as default_plugin_dir
 
 BINDINGS = "8cdeb8964597968b11b2176ee288ccf1811d1633"
@@ -27,14 +36,57 @@ ARCHIVE_HASHES = {
 }
 
 
+class SetupCommandError(RuntimeError):
+    """A command setup runs failed; the message carries the end of its error output."""
+
+
+class BindingsError(RuntimeError):
+    """The KiCad Python bindings in the plugin venv are missing or broken."""
+
+
+class DownloadError(RuntimeError):
+    """A source archive for the KiCad bindings could not be downloaded or failed its checksum."""
+
+
+# A deadline for the kicad-cli version probe: a file that isn't kicad-cli (an AppImage run
+# without its tool name, say) can open KiCad's window and never exit.
+PROBE_TIMEOUT = 120
+DOWNLOAD_TIMEOUT = 60
+FUSE_REMEDY = (
+    "KiCad's AppImage needs FUSE 2: ask the user to install it (Ubuntu 22.04: "
+    "`sudo apt install libfuse2`; Ubuntu 24.04: `sudo apt install libfuse2t64`), then rerun "
+    "setup. Without it, APPIMAGE_EXTRACT_AND_RUN=1 runs the AppImage by unpacking it each time."
+)
+
+
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def run(*args, env=None):
-    return subprocess.run(
-        [str(arg) for arg in args], check=True, capture_output=True, text=True, env=env
-    )
+def run(*args, env=None, timeout=None):
+    command = [str(arg) for arg in args]
+    try:
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise SetupCommandError(
+            f"{Path(command[0]).name} {' '.join(command[1:3])} did not finish within "
+            f"{timeout} s and was stopped"
+        ) from error
+    if completed.returncode:
+        output = (completed.stderr.strip() or completed.stdout.strip()).splitlines()
+        raise SetupCommandError(
+            f"{Path(command[0]).name} {' '.join(command[1:3])} failed "
+            f"({completed.returncode}): " + "\n".join(output[-15:])
+        )
+    return completed
 
 
 def extract(archive: Path, destination: Path):
@@ -56,24 +108,146 @@ def stable_bindings(python: Path):
     ]:
         archive = vendor / f"{project}-{ref}.tar.gz"
         if not archive.exists():
-            url = f"https://gitlab.com/kicad/code/{project}/-/archive/{ref}/{project}-{ref}.tar.gz{suffix}"
-            temporary = archive.with_suffix(".download")
-            try:
-                urllib.request.urlretrieve(url, temporary)
-                temporary.replace(archive)
-            finally:
-                temporary.unlink(missing_ok=True)
+            download(
+                f"https://gitlab.com/kicad/code/{project}/-/archive/{ref}/{project}-{ref}.tar.gz"
+                + suffix,
+                archive,
+            )
         if digest(archive) != ARCHIVE_HASHES[project]:
-            raise ValueError("Binding archive checksum mismatch: " + str(archive))
+            archive.unlink()
+            raise DownloadError(
+                f"{archive.name} doesn't match its pinned checksum, so setup deleted it. "
+                "Rerun setup to download it again."
+            )
         extract(archive, vendor)
     source = vendor / f"kicad-python-{BINDINGS}"
     shutil.copytree(
         vendor / f"kicad-{PROTOS}-api-proto/api", source / "kicad/api", dirs_exist_ok=True
     )
-    run("uv", "pip", "install", "--python", python, "protoc-wheel-0==29.3")
+    install_bindings(python, source)
+
+
+def download(url: str, archive: Path):
+    temporary = archive.with_suffix(".download")
+    try:
+        with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT) as response:
+            temporary.write_bytes(response.read())
+        temporary.replace(archive)
+    except (urllib.error.URLError, TimeoutError) as error:
+        reason = getattr(error, "reason", None) or error
+        raise DownloadError(
+            f"Downloading {url} failed ({reason}). Setup needs gitlab.com: check the internet "
+            "connection, then rerun setup."
+        ) from error
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def uv() -> str:
+    found = find_program("uv")
+    if not found:
+        raise RuntimeError("Install uv, then rerun kicad setup workflow")
+    return found
+
+
+def install_bindings(python: Path, source: Path):
+    run(uv(), "pip", "install", "--python", python, "protoc-wheel-0==29.3")
+    # Rebuild every time: uv would otherwise keep an earlier build from the same folder,
+    # and rerunning setup could never repair broken bindings.
+    run(
+        uv(),
+        "pip",
+        "install",
+        "--python",
+        python,
+        "--reinstall-package",
+        "kicad-python",
+        source,
+        env=protoc_env(python),
+    )
+    check_bindings(python)
+
+
+def protoc_env(python: Path) -> dict:
+    """Environment whose PATH starts at the real protoc binary from protoc-wheel-0.
+
+    The wheel's `protoc` console script starts the binary with os.execv. On Windows
+    that returns at once with status 0, before protoc has written its output, so
+    the build would read empty or missing files.
+    """
+    binary = protoc_binary(python)
     env = dict(os.environ)
-    env["PATH"] = str(python.parent) + os.pathsep + env.get("PATH", "")
-    run("uv", "pip", "install", "--python", python, source, env=env)
+    env["PATH"] = str(binary.parent) + os.pathsep + env.get("PATH", "")
+    return env
+
+
+def protoc_binary(python: Path) -> Path:
+    """protoc-wheel-0's binary, at protoc/data/bin in the venv's site-packages."""
+    venv = python.parent.parent
+    if detect_os() == "windows":
+        candidates = [venv / "Lib/site-packages/protoc/data/bin/protoc.exe"]
+    else:
+        candidates = sorted(venv.glob("lib/python3*/site-packages/protoc/data/bin/protoc"))
+    for binary in candidates:
+        if binary.is_file():
+            return binary
+    raise BindingsError(f"protoc-wheel-0 installed no protoc binary in {venv}; rerun setup")
+
+
+def check_bindings(python: Path):
+    """Import the built bindings in the venv; a broken build fails setup, not a later call."""
+    probe = subprocess.run(
+        [str(python), "-X", "utf8", "-c", "import kipy.board"],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if probe.returncode:
+        raise BindingsError(
+            "The KiCad Python bindings built by setup do not import ("
+            + (probe.stderr.strip().splitlines() or ["no error output"])[-1]
+            + "); rerun setup"
+        )
+
+
+def kicad_version(cli: Path) -> str:
+    try:
+        version = run(*cli_command(cli), "version", timeout=PROBE_TIMEOUT).stdout.strip()
+    except SetupCommandError as error:
+        if "fuse" in str(error).lower():
+            raise SetupCommandError(f"{error}\n{FUSE_REMEDY}") from error
+        raise
+    if not version.split(".")[0].isdigit():
+        raise SetupCommandError(
+            f"{cli} version printed {version[:200]!r}, not a KiCad version; " + REMEDY
+        )
+    return version
+
+
+def previous_state() -> dict:
+    import tomllib
+
+    try:
+        return tomllib.loads(state_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def write_state(state: dict):
+    target = state_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Values are strings/bools only; JSON strings are also valid TOML strings here.
+    text = (
+        "\n".join(
+            key + " = " + (str(value).lower() if isinstance(value, bool) else json.dumps(value))
+            for key, value in state.items()
+        )
+        + "\n"
+    )
+    temporary = target.with_suffix(".tmp")
+    temporary.write_text(text, encoding="utf-8")
+    temporary.replace(target)
 
 
 def install(
@@ -86,26 +260,30 @@ def install(
     package = root / "lib/fuzzydroid_kicad"
     if not (package / "pyproject.toml").is_file():
         raise ValueError("Plugin root does not contain lib/fuzzydroid_kicad/pyproject.toml")
-    if not shutil.which("uv"):
-        raise RuntimeError("Install uv, then rerun kicad setup workflow")
+    uv_path = uv()
     cli = cli_path(kicad_cli)
-    version = run(cli, "version").stdout.strip()
+    version = kicad_version(cli)
     major = int(version.split(".")[0])
     if major < 9:
         raise ValueError("Official IPC requires KiCad 9 or newer")
-    if native and major != 10:
+    if native and major != NATIVE_MAJOR:
         raise ValueError(
-            "The embedded backend is qualified for KiCad 10; pass --no-native for IPC only"
+            f"The embedded backend is qualified for KiCad {NATIVE_MAJOR}, and {cli} is KiCad "
+            f"{version}. Pass --kicad-cli with a KiCad {NATIVE_MAJOR} kicad-cli, or --no-native "
+            "for IPC only"
         )
     destination = (plugin_dir or default_plugin_dir(major)).expanduser().resolve()
     loader = destination / "fzd_kicad_loader.py"
     if loader.exists() and not loader.read_text(encoding="utf-8").startswith(MARKER):
         raise FileExistsError("Refusing to overwrite an unrelated plugin loader: " + str(loader))
+    # Until this run finishes, the state says setup is incomplete, so doctor and the
+    # launcher send the user back to setup rather than trusting a half-built install.
+    write_state({**previous_state(), "kicad_cli": str(cli), "setup_complete": False})
     python = python_path()
     if not python.exists():
-        run("uv", "venv", default_venv_path(), "--python", "3.11")
-    run("uv", "pip", "install", "--python", python, "--editable", package)
-    if major == 10:
+        run(uv_path, "venv", default_venv_path(), "--python", "3.11")
+    run(uv_path, "pip", "install", "--python", python, "--editable", package)
+    if major == NATIVE_MAJOR:
         stable_bindings(python)
     loader_text = (
         MARKER
@@ -123,30 +301,19 @@ def install(
         "plugin_version": __version__,
         "pyproject_hash": digest(package / "pyproject.toml"),
         "install_timestamp": datetime.now(UTC).isoformat(),
-        "python_version": run(python, "--version").stdout.strip(),
+        "python_version": run(python, "--version", timeout=PROBE_TIMEOUT).stdout.strip(),
         "plugin_root": str(root),
         "kicad_cli": str(cli),
         "kicad_version": version,
         "native_enabled": native,
         "loader_path": str(loader),
         "loader_hash": hashlib.sha256(loader_text.encode()).hexdigest() if native else "",
+        "setup_complete": True,
     }
-    target = state_path()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    # Values are strings/bools only; JSON strings are also valid TOML strings here.
-    text = (
-        "\n".join(
-            key + " = " + (str(value).lower() if isinstance(value, bool) else json.dumps(value))
-            for key, value in state.items()
-        )
-        + "\n"
-    )
-    temporary = target.with_suffix(".tmp")
-    temporary.write_text(text)
-    temporary.replace(target)
+    write_state(state)
     return {
         "installed": True,
-        "state": str(target),
+        "state": str(state_path()),
         "native_enabled": native,
         "restart_required": native,
         "next": "Restart PCB Editor to load the bridge. Enable API in Preferences > Plugins for IPC. Run kicad doctor workflow.",

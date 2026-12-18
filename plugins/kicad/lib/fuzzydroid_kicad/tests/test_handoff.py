@@ -86,3 +86,31 @@ def test_fusion_cli_can_use_legacy_or_current_console_name(tmp_path, monkeypatch
     current = folder / "fzd-fusion"
     current.touch()
     assert handoff.fusion_cli() == current
+
+
+def test_kicad_cli_errors_reach_the_caller_as_written(tmp_path, monkeypatch):
+    """kicad-cli writes UTF-8; Windows would otherwise decode it in the cp1252 code page."""
+    board = sources(tmp_path)
+
+    def process(args, **kwargs):
+        failed = "erc" in args
+        raw = ("Violation… at Ångström" if failed else "10.0.9").encode()
+        text = raw.decode(kwargs.get("encoding") or "cp1252", kwargs.get("errors") or "strict")
+        return SimpleNamespace(returncode=5 if failed else 0, stdout=text, stderr="")
+
+    monkeypatch.setattr(handoff, "cli_path", lambda: Path("kicad-cli"))
+    monkeypatch.setattr(handoff.subprocess, "run", process)
+    with pytest.raises(RuntimeError, match="Violation… at Ångström"):
+        handoff.run(str(board), str(tmp_path / "out"), service=LiveBoard())
+
+
+def test_the_fusion_payload_is_ascii_for_any_receipt_path(tmp_path):
+    """fzd-fusion reads its stdin in the locale's encoding, so the code it gets is ASCII."""
+    script = Path(handoff.__file__).with_name("fusion_import.py").read_bytes()
+    assert script.isascii()
+    receipt = tmp_path / "Zoë 日本" / "handoff.json"
+    code = handoff.fusion_code(receipt)
+    assert code.isascii()
+    namespace = {}
+    exec(code.split("\n", 3)[2].strip(), namespace)  # the HANDOFF_PATH line
+    assert namespace["HANDOFF_PATH"] == str(receipt)

@@ -1,6 +1,11 @@
 import io
+import os
+import socket
+import subprocess
+import sys
 import tarfile
 import tomllib
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -28,7 +33,7 @@ def fixture_install(tmp_path, monkeypatch):
     python.parent.mkdir(parents=True)
     python.touch()
     target = tmp_path / "config/kicad.toml"
-    monkeypatch.setattr(setup.shutil, "which", lambda name: name)
+    monkeypatch.setattr(setup, "uv", lambda: str(tmp_path / "bin/uv"))
     monkeypatch.setattr(setup, "cli_path", lambda explicit: executable)
     monkeypatch.setattr(setup, "python_path", lambda: python)
     monkeypatch.setattr(setup, "default_venv_path", lambda: tmp_path / "venv")
@@ -96,7 +101,7 @@ def test_custom_executable_recorded_by_setup_is_used_for_exports(tmp_path, monke
     executable = tmp_path / "custom-cli"
     executable.touch()
     monkeypatch.delenv("KICAD_CLI", raising=False)
-    monkeypatch.setattr(paths.shutil, "which", lambda _: None)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     monkeypatch.setattr(paths, "read_state", lambda: {"kicad_cli": str(executable)})
     assert paths.cli_path() == executable
 
@@ -124,3 +129,169 @@ spec.loader.exec_module(module)
 """
     subprocess.run([sys.executable, "-c", code, str(loader)], check=True)
     assert marker.exists()
+
+
+def test_bindings_build_runs_the_protoc_binary_not_its_console_script(tmp_path):
+    """protoc-wheel-0's console script uses os.execv, which on Windows returns before protoc
+    ends. The real wheel, in a venv under a non-ASCII folder (a user name such as Zoë's)."""
+    venv = tmp_path / "Zoë 日本" / "venv"
+    setup.run(setup.uv(), "venv", venv, "--python", "3.11")
+    python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    setup.run(setup.uv(), "pip", "install", "--python", python, "protoc-wheel-0==29.3")
+    path = setup.protoc_env(python)["PATH"].split(os.pathsep)
+    binary = Path(path[0]) / ("protoc.exe" if os.name == "nt" else "protoc")
+    assert binary.is_file()
+    assert str(python.parent) not in path
+    version = subprocess.run([binary, "--version"], capture_output=True, text=True, check=True)
+    assert version.stdout.strip() == "libprotoc 29.3"
+
+
+def test_setup_fails_typed_when_the_built_bindings_do_not_import(tmp_path, monkeypatch):
+    """The venv's own error, non-ASCII text included, reaches the message intact."""
+    fake = tmp_path / "kipy"
+    fake.mkdir()
+    (fake / "__init__.py").write_text(
+        "raise ImportError('No module named common (日本 Zoë)')\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    with pytest.raises(setup.BindingsError) as error:
+        setup.check_bindings(Path(sys.executable))
+    assert "No module named common (日本 Zoë)" in str(error.value)
+    assert "rerun setup" in str(error.value)
+
+
+def test_a_failed_setup_command_reports_its_own_error_output():
+    import sys
+
+    with pytest.raises(setup.SetupCommandError, match="no wheel for this platform"):
+        setup.run(sys.executable, "-c", "import sys; sys.exit('no wheel for this platform')")
+
+
+def test_rerunning_setup_rebuilds_the_bindings_it_built_before(tmp_path, monkeypatch):
+    commands = []
+    monkeypatch.setattr(setup, "protoc_env", lambda python: {})
+    monkeypatch.setattr(setup, "check_bindings", lambda python: None)
+    monkeypatch.setattr(setup, "run", lambda *args, **kwargs: commands.append(args))
+    setup.install_bindings(tmp_path / "python", tmp_path / "kicad-python")
+    build = commands[-1]
+    assert build[-1] == tmp_path / "kicad-python"
+    assert "--reinstall-package" in build
+    assert build[build.index("--reinstall-package") + 1] == "kicad-python"
+
+
+def test_uv_in_the_current_folder_is_never_run(tmp_path, monkeypatch):
+    folder = tmp_path / "project"
+    folder.mkdir()
+    for name in ["uv", "uv.exe", "uv.bat", "uv.cmd"]:
+        (folder / name).write_text("decoy")
+        (folder / name).chmod(0o755)
+    monkeypatch.chdir(folder)
+    monkeypatch.setenv("PATH", os.pathsep.join([".", "", str(tmp_path / "empty")]))
+    with pytest.raises(RuntimeError, match="Install uv"):
+        setup.uv()
+    real = tmp_path / "bin" / ("uv.exe" if os.name == "nt" else "uv")
+    real.parent.mkdir()
+    real.write_text("")
+    real.chmod(0o755)
+    monkeypatch.setenv("PATH", os.pathsep.join([".", str(real.parent)]))
+    assert setup.uv() == str(real)
+
+
+def test_setup_runs_uv_by_its_full_path(tmp_path, monkeypatch):
+    root, _, destination = fixture_install(tmp_path, monkeypatch)
+    commands = []
+    monkeypatch.setattr(setup, "python_path", lambda: tmp_path / "missing/python")
+    monkeypatch.setattr(
+        setup,
+        "run",
+        lambda *args, **kwargs: (
+            commands.append(args)
+            or SimpleNamespace(stdout="10.0.7" if args[-1] == "version" else "Python 3.11")
+        ),
+    )
+    setup.install(root, plugin_dir=destination)
+    uv_commands = [command for command in commands if Path(command[0]).stem == "uv"]
+    assert len(uv_commands) == 2
+    assert all(command[0] == str(tmp_path / "bin/uv") for command in uv_commands)
+
+
+def closed_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def test_a_failed_download_is_a_typed_error_naming_the_remedy(tmp_path):
+    archive = tmp_path / "kicad-python.tar.gz"
+    with pytest.raises(setup.DownloadError, match="rerun setup"):
+        setup.download(f"http://127.0.0.1:{closed_port()}/kicad-python.tar.gz", archive)
+    assert not archive.exists()
+    assert not list(tmp_path.iterdir())
+
+
+def test_an_archive_with_the_wrong_checksum_is_deleted(tmp_path, monkeypatch):
+    """Otherwise every later run would find the bad file and fail the same way."""
+    monkeypatch.setattr(setup, "state_path", lambda: tmp_path / "kicad.toml")
+    vendor = tmp_path / "kicad-vendor"
+    vendor.mkdir()
+    archive = vendor / f"kicad-python-{setup.BINDINGS}.tar.gz"
+    archive.write_bytes(b"an interrupted or altered download")
+    with pytest.raises(setup.DownloadError, match="checksum"):
+        setup.stable_bindings(tmp_path / "python")
+    assert not archive.exists()
+
+
+def probe_with(monkeypatch, code: str):
+    """kicad-cli stands in as a real Python child that runs `code`."""
+    monkeypatch.setattr(setup, "cli_command", lambda cli: [sys.executable, "-c", code])
+
+
+def test_the_kicad_version_probe_has_a_deadline(monkeypatch):
+    """A file that is not kicad-cli can open KiCad's window and never exit."""
+    probe_with(monkeypatch, "import time; time.sleep(60)")
+    monkeypatch.setattr(setup, "PROBE_TIMEOUT", 1)
+    with pytest.raises(setup.SetupCommandError, match="did not finish within 1 s"):
+        setup.kicad_version(Path("KiCad.AppImage"))
+
+
+def test_an_appimage_without_fuse_gets_the_remedy(monkeypatch):
+    probe_with(
+        monkeypatch,
+        "import sys; sys.exit('dlopen(): error loading libfuse.so.2\\n\\n"
+        "AppImages require FUSE to run.')",
+    )
+    with pytest.raises(setup.SetupCommandError, match="libfuse2") as error:
+        setup.kicad_version(Path("KiCad.AppImage"))
+    assert "APPIMAGE_EXTRACT_AND_RUN=1" in str(error.value)
+
+
+def test_a_file_that_prints_no_version_is_refused(monkeypatch):
+    probe_with(monkeypatch, "print('Usage: kicad [file]')")
+    with pytest.raises(setup.SetupCommandError, match="not a KiCad version"):
+        setup.kicad_version(Path("KiCad.AppImage"))
+
+
+def test_native_setup_on_another_major_names_the_install_and_the_choices(tmp_path, monkeypatch):
+    root, _, destination = fixture_install(tmp_path, monkeypatch)
+    monkeypatch.setattr(setup, "kicad_version", lambda cli: "11.0.0")
+    with pytest.raises(ValueError) as error:
+        setup.install(root, plugin_dir=destination)
+    message = str(error.value)
+    assert str(tmp_path / "kicad-cli") in message and "11.0.0" in message
+    assert "--kicad-cli" in message and "--no-native" in message
+
+
+def test_a_failed_bindings_build_leaves_setup_marked_unfinished(tmp_path, monkeypatch):
+    root, target, destination = fixture_install(tmp_path, monkeypatch)
+    setup.install(root, plugin_dir=destination)
+    assert tomllib.loads(target.read_text())["setup_complete"] is True
+
+    def broken(python):
+        raise setup.BindingsError("The KiCad Python bindings built by setup do not import")
+
+    monkeypatch.setattr(setup, "stable_bindings", broken)
+    with pytest.raises(setup.BindingsError):
+        setup.install(root, plugin_dir=destination)
+    state = tomllib.loads(target.read_text())
+    assert state["setup_complete"] is False
+    assert state["kicad_cli"] == str(tmp_path / "kicad-cli")

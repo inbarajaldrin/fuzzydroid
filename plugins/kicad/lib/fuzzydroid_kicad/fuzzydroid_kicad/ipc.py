@@ -14,7 +14,7 @@ from kipy import KiCad
 from kipy.geometry import Angle, Vector2
 from kipy.proto.common.types import DocumentType
 
-from .paths import cli_path
+from .paths import cli_command, cli_path
 
 
 def encode(value):
@@ -208,7 +208,12 @@ def snapshot_job(kind: str, output: str, expected_board: str, socket: str | None
             str(snapshot),
         ]
         completed = subprocess.run(
-            [str(cli_path()), *args], capture_output=True, text=True, timeout=120, check=False
+            [*cli_command(cli_path()), *args],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+            check=False,
         )
     finally:
         snapshot.unlink(missing_ok=True)

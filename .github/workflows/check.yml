@@ -34,6 +34,9 @@ jobs:
       - run: uv run --python 3.11 --extra dev python -m pytest -q
       # Match the validated Ruff version in Fusion's development lockfile.
       - run: uv run --python 3.11 --extra dev --with ruff==0.15.10 ruff check fuzzydroid_${{ matrix.plugin }}
+      # KiCad's lint covers the whole plugin, its tests and launcher included.
+      - if: matrix.plugin == 'kicad'
+        run: uv run --python 3.11 --extra dev --with ruff==0.15.10 ruff check . ../../scripts
 
   # The Fusion suite on Windows, where its Windows-only tests run against Windows itself: the
   # handoff's folders, files and access lists, Windows PowerShell running the handoff's script,

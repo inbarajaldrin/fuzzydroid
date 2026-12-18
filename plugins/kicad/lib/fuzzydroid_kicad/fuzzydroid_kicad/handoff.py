@@ -11,7 +11,7 @@ import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .paths import cli_path
+from .paths import cli_command, cli_path
 from .platform import config_dir, detect_os, venv_python
 
 LAYERS = "F.Cu,B.Cu,F.Mask,B.Mask,F.Silkscreen,B.Silkscreen,Edge.Cuts"
@@ -50,6 +50,16 @@ def fusion_cli() -> Path:
     raise FileNotFoundError("Run fusion setup workflow before importing the PCB")
 
 
+def fusion_code(receipt_path: Path) -> str:
+    """The Python fzd-fusion runs to import the STEP; ASCII only, since it reads stdin in the
+    locale's encoding."""
+    script = Path(__file__).with_name("fusion_import.py").read_text(encoding="utf-8")
+    payload = "HANDOFF_PATH = " + ascii(str(receipt_path)) + "\n" + script
+    code = "import json, traceback\ntry:\n" + textwrap.indent(payload, "    ")
+    code += "\nexcept Exception as error:\n    print(json.dumps({'validated': False, 'error': str(error), 'traceback': traceback.format_exc()}))\n"
+    return code
+
+
 def run(
     board: str, output: str, schematic: str | None = None, import_fusion: bool = False, service=None
 ) -> dict:
@@ -84,7 +94,8 @@ def run(
         process = subprocess.run(
             [str(arg) for arg in arguments],
             input=input_text,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             capture_output=True,
             timeout=180,
             check=False,
@@ -105,7 +116,7 @@ def run(
         return process.stdout
 
     def kicad(*arguments):
-        return command([cli_path(), *arguments])
+        return command([*cli_command(cli_path()), *arguments])
 
     try:
         service = service or Service()
@@ -245,11 +256,9 @@ def run(
         }
         persist()
         if import_fusion:
-            script = Path(__file__).with_name("fusion_import.py").read_text(encoding="utf-8")
-            payload = "HANDOFF_PATH = " + repr(str(receipt_path)) + "\n" + script
-            code = "import json, traceback\ntry:\n" + textwrap.indent(payload, "    ")
-            code += "\nexcept Exception as error:\n    print(json.dumps({'validated': False, 'error': str(error), 'traceback': traceback.format_exc()}))\n"
-            response = json.loads(command([fusion, "--json", "exec", "-"], code))
+            response = json.loads(
+                command([fusion, "--json", "exec", "-"], fusion_code(receipt_path))
+            )
             if response.get("status") != "ok":
                 raise RuntimeError(
                     "Fusion returned an unsuccessful import response: " + str(response)

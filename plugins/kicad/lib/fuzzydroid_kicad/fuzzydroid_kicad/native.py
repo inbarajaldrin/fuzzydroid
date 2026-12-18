@@ -112,7 +112,10 @@ def register(registry, pcbnew, wx):
         bar = matches[0].GetMenuBar()
         if bar:
             for index in range(bar.GetMenuCount()):
-                visit(bar.GetMenu(index), [bar.GetMenuLabelText(index)])
+                # Each toolkit fills only one of these in KiCad 10: wxGTK returns "" from
+                # GetMenuLabel, wxMSW returns "" from GetMenuLabelText.
+                label = bar.GetMenuLabelText(index) or wx.StripMenuCodes(bar.GetMenuLabel(index))
+                visit(bar.GetMenu(index), [label])
         return found
 
     @registry.tool("native.windows", "List native application windows and visibility.")
