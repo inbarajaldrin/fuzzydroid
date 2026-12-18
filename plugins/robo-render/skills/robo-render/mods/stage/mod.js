@@ -38,7 +38,8 @@
  * ground (floor, adaptive grid, axes, top-down shadow, reflection) is one shader on one transparent plane,
  * stage dressing named `ground`, so it composites the same way straight to the canvas and through
  * a post effect. Its shadow is a top-down silhouette of the assets (an orthographic pass with a
- * flat material, blurred twice), independent of the lights. Its reflection renders the assets
+ * flat material, blurred twice), independent of the lights and of the view, so it is drawn again
+ * only when what casts it changes. Its reflection renders the assets
  * from the camera mirrored in the ground (an oblique near plane clips what is under it) into a
  * half-size target with a depth texture; the ground reads the reflected point's height from that
  * depth and fades the reflection with it. Both passes draw only asset roots, into their own
@@ -629,7 +630,43 @@ class CadGround {
     }
   }
 
+  // Everything the top-down shadow's draw reads, as numbers: the shadow's frame, the renderer's
+  // global clip planes, and, for each object the isolated draw reaches, its visibility, layers,
+  // world matrix, geometry and the pose a skin or morph gives it. Materials stay out: the draw
+  // overrides them, and only whether each is visible decides what it draws.
+  shadowInputs(renderer, scene, roots) {
+    const values = [this.centre.x, this.centre.y, this.centre.z, this.radius, this.top === undefined ? NaN : this.top, this.y];
+    (renderer.clippingPlanes || []).forEach(plane => values.push(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant));
+    scene.updateMatrixWorld();
+    const add = object => {
+      if (!object.visible) return;
+      values.push(object.id, object.layers.mask);
+      if (object.isMesh || object.isLine || object.isPoints || object.isSprite) {
+        values.push(...object.matrixWorld.elements);
+        const geometry = object.geometry;
+        if (geometry) {
+          values.push(geometry.id, geometry.drawRange.start, geometry.drawRange.count);
+          if (geometry.index) values.push(geometry.index.version);
+          if (geometry.attributes.position) values.push(geometry.attributes.position.version);
+        }
+        [].concat(object.material).forEach(item => values.push(item && item.visible ? 1 : 0));
+        if (object.morphTargetInfluences) values.push(...object.morphTargetInfluences);
+        if (object.isInstancedMesh) values.push(object.count, object.instanceMatrix.version);
+        if (object.isSkinnedMesh && object.skeleton) object.skeleton.bones.forEach(bone => values.push(...bone.matrixWorld.elements));
+      }
+      object.children.forEach(add);
+    };
+    scene.children.forEach(child => { if (child.isLight || roots.has(child)) add(child); });
+    return values;
+  }
+
+  // The silhouette and its blur depend on the content alone, never on the view: they are drawn
+  // again only when something they read has changed since the last draw.
   drawShadow(renderer, scene, roots) {
+    const inputs = this.shadowInputs(renderer, scene, roots);
+    const drawn = this.shadow.inputs;
+    if (drawn && drawn.length === inputs.length && drawn.every((value, index) => Object.is(value, inputs[index]))) return;
+    this.shadow.inputs = null;
     const { mask, blur, camera, material } = this.shadow;
     const half = this.radius * TOP_SHADOW_SPAN / 2;
     const top = Math.max(this.top === undefined ? this.y + this.radius : this.top, this.y) + this.radius * 0.01;
@@ -660,6 +697,7 @@ class CadGround {
     };
     pass(mask, blur, 1, 0);
     pass(blur, mask, 0, 1);
+    this.shadow.inputs = inputs;
   }
 
   // Reflector's virtual camera: the eye mirrored in the ground, an oblique near plane on the ground.

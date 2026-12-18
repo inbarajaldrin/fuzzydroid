@@ -1375,6 +1375,40 @@ class StageGroundTests(unittest.TestCase):
         self.assertAlmostEqual(under / open_ground, 0.8, delta=0.02)
         self.assertAlmostEqual(levels[None][0], 255, delta=1, msg="no shadow when it is off")
 
+    def test_the_top_down_shadow_follows_the_content_and_not_the_view(self) -> None:
+        # The silhouette is drawn again when a part moves or hides, and not when only the view
+        # changes. Its draw is the one render with a material over the whole scene (the occlusion's
+        # normal pass is another, so the occlusion stays off here).
+        floating = {**GROUND_BOX, "pose": {"position": [0, 0.25, 0]}}
+        camera = {"id": "oblique", "position": [0, 0.8, 0.8], "target": [0, 0, 0], "fov": 40}
+        spec = {**self.spec({"grid": None, "axes": None, "groundAt": "origin"}), "assets": [floating], "views": [camera]}
+        spec["mods"] = [*spec["mods"], "-ambient-occlusion"]
+        page = look_viewer("shadow-follows", spec)
+        self.clean(page)
+        page.js("""(() => { const r = window.__h.rr(0).renderer; const render = r.render.bind(r); window.__silhouettes = 0;
+          r.render = (scene, camera) => { if (scene.overrideMaterial) window.__silhouettes += 1; return render(scene, camera); };
+          return true; })()""")
+        silhouettes = lambda: page.js("window.__silhouettes")
+        here, there = [-0.035, 0, 0], [0.065, 0, 0]   # under the box, and under it once moved 0.06 along x
+        shade = lambda: [sum(sample) / 3 / 255 for sample in page.call("composite", [here, there], 0)["samples"]]
+        self.assertAlmostEqual(shade()[0], 0.8, delta=0.02)
+        page.drag()
+        page.settle()
+        self.assertEqual(silhouettes(), 0, "the view moved, the content did not: the shadow is not drawn again")
+        page.js("window.__h.rr(0).assets.block.root.position.x += 0.06")
+        page.settle()
+        self.assertEqual(silhouettes(), 1)
+        page.preset("oblique")
+        page.settle()
+        drawn = silhouettes()
+        under_old, under_new = shade()
+        self.assertAlmostEqual(under_old, 1, delta=0.01, msg="no shadow where the part was")
+        self.assertAlmostEqual(under_new, 0.8, delta=0.02, msg="the shadow under the part where it is now")
+        page.js("window.__h.rr(0).assets.block.root.visible = false")
+        page.settle()
+        self.assertEqual(silhouettes(), drawn + 1)
+        self.assertAlmostEqual(shade()[1], 1, delta=0.01, msg="a hidden part casts no shadow")
+
     def test_reflection_darkens_the_ground_under_a_dark_part(self) -> None:
         sitting = {**GROUND_BOX, "color": "#101010", "pose": {"position": [0, 0.05, 0]}}
         camera = {"id": "oblique", "position": [0, 0.5, 0.9], "target": [0, 0.03, 0], "fov": 30}
@@ -1500,8 +1534,11 @@ class StageGroundTests(unittest.TestCase):
 FACE = {"TOP": [0, 1, 0], "BOTTOM": [0, -1, 0], "FRONT": [0, 0, 1], "BACK": [0, 0, -1], "RIGHT": [1, 0, 0], "LEFT": [-1, 0, 0]}
 STEP_ACTIONS = ("step-up", "step-down", "step-left", "step-right")
 
+# The cube draws on its own canvas, and its tests read the camera, the cube's controls and that
+# canvas, never the pane's shading: the pane draws without ambient occlusion, which is most of
+# what a frame costs where WebGL runs in software.
 CUBE_SCENE = {
-    "schemaVersion": 1, "title": "Cube", "style": "cad", "mods": ["viewcube"],
+    "schemaVersion": 1, "title": "Cube", "style": "cad", "mods": ["viewcube", "-ambient-occlusion"],
     "assets": [{"id": "block", "primitive": {"type": "box", "size": [0.2, 0.1, 0.12]}, "pose": {"position": [0, 0.05, 0]}}],
     "views": [{"id": "start", "orbit": {"azimuth": -50, "elevation": 28, "fit": 0.8}, "fov": 35}],
 }
@@ -1896,7 +1933,8 @@ class FusionCubeTests(unittest.TestCase):
         import trimesh
         cls.root = workdir("fusion-cube")
         trimesh.creation.box(extents=[0.2, 0.15, 0.1]).export(cls.root / "block.stl")
-        cls.spec = {"schemaVersion": 1, "title": "Fusion cube", "mods": ["viewcube"],   # a Z-up source, as Fusion's model
+        # A Z-up source, as Fusion's model; no ambient occlusion, as in CUBE_SCENE.
+        cls.spec = {"schemaVersion": 1, "title": "Fusion cube", "mods": ["viewcube", "-ambient-occlusion"],
                     "assets": [{"id": "block", "path": str(cls.root / "block.stl"), "units": "m", "upAxis": "Z"}],
                     "views": [{"id": "start", "orbit": {"azimuth": -50, "elevation": 28, "fit": 0.8}, "fov": 35}]}
 
